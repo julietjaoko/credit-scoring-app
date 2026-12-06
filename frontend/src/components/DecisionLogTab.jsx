@@ -43,44 +43,42 @@ export default function DecisionLogTab({ decisions, onRefresh }) {
 
   return (
     <div className="stack">
-      <div className="kpi-grid">
-        <div className="kpi-card">
+      <div className="kpi-strip">
+        <div className="kpi-cell">
           <span>Logged Applications</span>
           <strong className="mono">{filtered.length}</strong>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-cell">
           <span>Approved Volume</span>
           <strong className="mono">{Math.round(totalExposure).toLocaleString()} KES</strong>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-cell">
           <span>Approved Expected Loss</span>
           <strong className="mono">{Math.round(totalExpectedLoss).toLocaleString()} KES</strong>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-cell">
           <span>Officer Overrides</span>
           <strong className="mono">{overrideCount}</strong>
         </div>
       </div>
 
-      <section className="card">
-        <div className="card-head log-toolbar">
+      <section className="panel">
+        <div className="panel-head-row">
           <div>
-            <h2>Underwriting Decision Audit Log</h2>
-            <p className="muted">
-              Persistent history of scored applications, officer notes, and policy overrides.
-            </p>
+            <h2>Underwriting Decision Log</h2>
+            <p className="muted">Audit trail of evaluated applications, overrides, and notes.</p>
           </div>
           <div className="log-actions no-print">
             <input
               type="text"
               className="log-search"
-              placeholder="Filter by customer ID or note..."
+              placeholder="Filter by ID or note..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
             <button
               type="button"
-              className="secondary-btn"
+              className="outline-btn"
               onClick={() => window.print()}
               disabled={filtered.length === 0}
             >
@@ -89,25 +87,24 @@ export default function DecisionLogTab({ decisions, onRefresh }) {
           </div>
         </div>
 
-        <div className="tier-pills no-print" style={{ marginBottom: 14 }}>
+        <div className="filter-tabs no-print">
           {["ALL", "Approve", "Manual Review", "Decline"].map((t) => (
             <button
               key={t}
               type="button"
-              className={`pill-btn ${filter === t ? "active" : ""}`}
+              className={`text-preset ${filter === t ? "active" : ""}`}
               onClick={() => setFilter(t)}
             >
-              {t === "ALL" ? "All Decisions" : t}
+              {t === "ALL" ? "All" : t}
             </button>
           ))}
         </div>
 
         {filtered.length === 0 ? (
-          <div className="cold-start-note">
-            No decisions recorded yet. Score an applicant on the{" "}
-            <strong>Loan Underwriting</strong> tab and click <strong>Save Decision</strong> to
-            build your audit log.
-          </div>
+          <p className="cold-start-copy">
+            No decisions recorded yet. Score an applicant under <strong>Underwriting</strong> and
+            click <strong>Save</strong> to add an entry.
+          </p>
         ) : (
           <div className="table-wrap">
             <table className="data-table">
@@ -115,14 +112,14 @@ export default function DecisionLogTab({ decisions, onRefresh }) {
                 <tr>
                   <th>Date (UTC)</th>
                   <th>Applicant</th>
-                  <th className="num">Amount (KES)</th>
+                  <th className="num">Amount</th>
                   <th className="num">Term</th>
                   <th className="num">PD</th>
                   <th className="num">Exp. Loss</th>
                   <th className="num">Score</th>
-                  <th>Model Rec.</th>
-                  <th>Final Decision</th>
-                  <th>Officer Note</th>
+                  <th>Model</th>
+                  <th>Final</th>
+                  <th>Note</th>
                   <th className="no-print" />
                 </tr>
               </thead>
@@ -131,17 +128,23 @@ export default function DecisionLogTab({ decisions, onRefresh }) {
                   const isOverride = d.final_decision !== d.model_decision;
                   return (
                     <tr key={d.id}>
-                      <td className="mono small">{d.created_at.replace("T", " ").slice(0, 16)}</td>
+                      <td className="mono small muted">
+                        {d.created_at.replace("T", " ").slice(0, 16)}
+                      </td>
                       <td>
                         <strong>{d.applicant_label}</strong>
                         <div className="muted small">
-                          {d.loan_type} &bull; {d.new_versus_repeat}
+                          {d.loan_type} &middot; {d.new_versus_repeat}
                         </div>
                       </td>
-                      <td className="num mono">{Math.round(d.total_amount).toLocaleString()}</td>
+                      <td className="num mono">
+                        {Math.round(d.total_amount).toLocaleString()}
+                      </td>
                       <td className="num mono">{d.duration}d</td>
                       <td className="num mono">{(d.default_probability * 100).toFixed(2)}%</td>
-                      <td className="num mono">{Math.round(d.expected_loss).toLocaleString()}</td>
+                      <td className="num mono">
+                        {Math.round(d.expected_loss).toLocaleString()}
+                      </td>
                       <td className="num mono">
                         <strong>{d.credit_score}</strong>
                       </td>

@@ -6,8 +6,8 @@ const GLOBAL_FEATURE_LABELS = {
   num__cust_days_since_last_loan: "Days since last loan",
   num__cust_prev_default_rate: "Historical default rate",
   num__lender_share_clipped: "Lender funded share",
-  num__cust_amount_vs_prev_max: "Loan size vs past max",
-  num__cust_amount_vs_prev_mean: "Loan size vs past average",
+  num__cust_amount_vs_prev_max: "Loan size vs. past max",
+  num__cust_amount_vs_prev_mean: "Loan size vs. past average",
   num__cust_tenure_days: "Customer tenure (days)",
   num__log_amount_funded: "Lender funded amount",
   num__log_total_amount: "Total loan amount",
@@ -53,7 +53,7 @@ export default function ModelMetricsTab({ modelInfo }) {
 
   if (!modelInfo) {
     return (
-      <div className="card">
+      <div className="panel">
         <p className="muted">Loading portfolio validation metrics...</p>
       </div>
     );
@@ -73,29 +73,28 @@ export default function ModelMetricsTab({ modelInfo }) {
 
   return (
     <div className="stack">
-      {/* Governance Summary Strip (business-facing, zero internal hyperparameters) */}
-      <div className="kpi-grid">
-        <div className="kpi-card">
+      <div className="kpi-strip">
+        <div className="kpi-cell">
           <span>Out-of-Time ROC-AUC</span>
           <strong className="mono">{metrics.roc_auc?.toFixed(3) ?? "—"}</strong>
           <small className="muted">{gov.validation_cohort || "Holdout cohort"}</small>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-cell">
           <span>Precision-Recall AUC</span>
           <strong className="mono">{metrics.pr_auc?.toFixed(3) ?? "—"}</strong>
           <small className="muted">
-            vs {((metrics.observed_default_rate ?? 0) * 100).toFixed(1)}% baseline rate
+            vs. {((metrics.observed_default_rate ?? 0) * 100).toFixed(1)}% base rate
           </small>
         </div>
-        <div className="kpi-card">
-          <span>Calibration Brier Score</span>
-          <strong className="mono good-text">{metrics.brier_platt?.toFixed(4) ?? "—"}</strong>
+        <div className="kpi-cell">
+          <span>Brier Calibration</span>
+          <strong className="mono text-approve">{metrics.brier_platt?.toFixed(4) ?? "—"}</strong>
           <small className="muted">
-            Outperforms base-rate benchmark ({metrics.brier_constant_cal_rate?.toFixed(4)})
+            Benchmark {metrics.brier_constant_cal_rate?.toFixed(4)}
           </small>
         </div>
-        <div className="kpi-card">
-          <span>Active Model Governance</span>
+        <div className="kpi-cell">
+          <span>Governance</span>
           <strong className="mono">v{modelInfo.version}</strong>
           <small className="muted">
             Calibrated through {gov.last_calibrated_through || "2024-11-14"}
@@ -103,27 +102,20 @@ export default function ModelMetricsTab({ modelInfo }) {
         </div>
       </div>
 
-      {/* Interactive Risk Policy & Cutoff Simulator */}
-      <section className="card">
-        <div className="card-head">
-          <div>
-            <div className="counter-title-row">
-              <h3>Interactive Underwriting Policy Simulator</h3>
-              <span className="counter-chip">Live Holdout Stress-Test</span>
-            </div>
-            <p className="muted">
-              Adjust Auto-Approve and Decline risk thresholds to see the real approval-volume vs.
-              default-rate tradeoff across {sim?.total_loans?.toLocaleString() || "955"} matured
-              holdout loans.
-            </p>
-          </div>
+      <section className="panel">
+        <div className="panel-head">
+          <h2>Underwriting Policy Simulator</h2>
+          <p className="muted">
+            Drag Approve and Decline PD cutoffs to inspect real approval volume vs. default capture
+            across {sim?.total_loans?.toLocaleString() || "955"} matured holdout loans.
+          </p>
         </div>
 
         <div className="slider-grid">
-          <div className="slider-box">
+          <div className="slider-control">
             <div className="slider-head">
               <span>Auto-Approve Below</span>
-              <strong className="mono good-text">{approveCutoff.toFixed(1)}% PD</strong>
+              <strong className="mono text-approve">{approveCutoff.toFixed(1)}% PD</strong>
             </div>
             <input
               type="range"
@@ -139,12 +131,10 @@ export default function ModelMetricsTab({ modelInfo }) {
             />
           </div>
 
-          <div className="slider-box">
+          <div className="slider-control">
             <div className="slider-head">
               <span>Auto-Decline Above</span>
-              <strong className="mono" style={{ color: "#dc2626" }}>
-                {reviewCutoff.toFixed(1)}% PD
-              </strong>
+              <strong className="mono text-decline">{reviewCutoff.toFixed(1)}% PD</strong>
             </div>
             <input
               type="range"
@@ -163,34 +153,31 @@ export default function ModelMetricsTab({ modelInfo }) {
 
         {sim && (
           <>
-            <div className="sim-summary-strip">
-              <div className="sim-stat">
+            <div className="ledger-strip three-col">
+              <div className="ledger-cell">
                 <span>Auto-Approval Rate</span>
                 <strong className="mono">{(sim.approval_rate * 100).toFixed(1)}%</strong>
               </div>
-              <div className="sim-stat">
-                <span>Default Rate in Approved Book</span>
-                <strong className="mono good-text">
+              <div className="ledger-cell">
+                <span>Approved Book Default Rate</span>
+                <strong className="mono text-approve">
                   {(sim.approved_default_rate * 100).toFixed(2)}%
                 </strong>
-                <small className="muted">
-                  vs {(sim.portfolio_default_rate * 100).toFixed(2)}% unfiltered
-                </small>
               </div>
-              <div className="sim-stat">
+              <div className="ledger-cell">
                 <span>Defaults Flagged (Review + Decline)</span>
                 <strong className="mono">{(sim.defaults_caught_rate * 100).toFixed(1)}%</strong>
               </div>
             </div>
 
-            <div className="table-wrap" style={{ marginTop: 14 }}>
+            <div className="table-wrap" style={{ marginTop: 16 }}>
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>Decision Tier</th>
                     <th className="num">Loans</th>
-                    <th className="num">Portfolio Share</th>
-                    <th className="num">Observed Defaults</th>
+                    <th className="num">Share</th>
+                    <th className="num">Defaults</th>
                     <th className="num">Observed Default Rate</th>
                   </tr>
                 </thead>
@@ -215,23 +202,19 @@ export default function ModelMetricsTab({ modelInfo }) {
         )}
       </section>
 
-      <div className="two-col">
-        <section className="card">
-          <div className="card-head">
-            <div>
-              <h3>Calibration Quintiles (Holdout)</h3>
-              <p className="muted">
-                Predicted PD vs Observed Default Rate across 5 equal-sized risk bands.
-              </p>
-            </div>
+      <div className="equal-grid">
+        <section className="panel">
+          <div className="panel-head">
+            <h3>Calibration Quintiles</h3>
+            <p className="muted">Predicted vs. observed default rate by risk quintile.</p>
           </div>
 
           <div className="cal-legend">
-            <span className="legend-item pred-dot">
-              <i /> Mean Predicted PD
+            <span className="legend-key">
+              <i className="swatch pred" /> Mean Predicted PD
             </span>
-            <span className="legend-item obs-dot">
-              <i /> Observed Default Rate
+            <span className="legend-key">
+              <i className="swatch obs" /> Observed Default Rate
             </span>
           </div>
 
@@ -275,21 +258,17 @@ export default function ModelMetricsTab({ modelInfo }) {
           </div>
         </section>
 
-        <section className="card">
-          <div className="card-head">
-            <div>
-              <h3>Global Risk Drivers (SHAP)</h3>
-              <p className="muted">
-                Top portfolio-wide signals ranked by average impact on default risk.
-              </p>
-            </div>
+        <section className="panel">
+          <div className="panel-head">
+            <h3>Portfolio Risk Drivers (SHAP)</h3>
+            <p className="muted">Top signals ranked by mean impact across holdout loans.</p>
           </div>
 
           <div className="global-shap-list">
             {topShap.map((item, idx) => (
               <div className="global-shap-row" key={item.feature}>
                 <div className="global-shap-head">
-                  <span className="global-shap-rank mono">{idx + 1}</span>
+                  <span className="global-shap-rank mono">{String(idx + 1).padStart(2, "0")}</span>
                   <span className="global-shap-name">{formatGlobalFeature(item.feature)}</span>
                   <span className="global-shap-val mono">{item.mean_abs_shap.toFixed(3)}</span>
                 </div>

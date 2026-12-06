@@ -2,7 +2,7 @@ import React from "react";
 
 export default function ShapChart({ reasons }) {
   if (!reasons || reasons.length === 0) {
-    return <p className="muted">No material feature drivers returned.</p>;
+    return <p className="muted">No material risk drivers returned.</p>;
   }
 
   const maxAbs = Math.max(...reasons.map((r) => Math.abs(r.impact_log_odds)), 0.05);
@@ -10,11 +10,11 @@ export default function ShapChart({ reasons }) {
   return (
     <div className="shap-list">
       <div className="shap-legend">
-        <span className="legend-item dec">
-          <i /> Reduces default risk
+        <span className="legend-key">
+          <i className="swatch down" /> Lowers risk
         </span>
-        <span className="legend-item inc">
-          <i /> Increases default risk
+        <span className="legend-key">
+          <i className="swatch up" /> Raises risk
         </span>
       </div>
 
@@ -28,7 +28,7 @@ export default function ShapChart({ reasons }) {
               <span className="shap-label">{item.label}</span>
               <span className={`shap-val mono ${isRiskUp ? "up" : "down"}`}>
                 {item.impact_log_odds > 0 ? "+" : ""}
-                {item.impact_log_odds.toFixed(3)} log-odds
+                {item.impact_log_odds.toFixed(3)}
               </span>
             </div>
             <div className="shap-track">

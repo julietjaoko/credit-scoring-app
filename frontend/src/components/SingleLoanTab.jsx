@@ -7,21 +7,27 @@ import CounterOfferCard from "./CounterOfferCard";
 const DURATION_CHIPS = [7, 14, 30, 60, 90];
 
 const LOAN_TYPE_LABELS = {
-  Type_7: "Type_7 — Weekly Micro-Loan",
-  Type_4: "Type_4 — Short-Term Working Capital",
-  Type_5: "Type_5 — Biweekly Business Loan",
-  Type_10: "Type_10 — SME Installment",
-  Type_9: "Type_9 — Extended Term Loan",
-  Type_1: "Type_1 — Legacy Micro-Loan",
-  Type_6: "Type_6 — Bridge Facility",
-  Type_2: "Type_2 — Specialty Facility",
-  Other: "Other / Custom Product",
+  Type_7: "Type_7 · Weekly Micro-Loan",
+  Type_4: "Type_4 · Working Capital",
+  Type_5: "Type_5 · Biweekly Business",
+  Type_10: "Type_10 · SME Installment",
+  Type_9: "Type_9 · Extended Term",
+  Type_1: "Type_1 · Legacy Micro-Loan",
+  Type_6: "Type_6 · Bridge Facility",
+  Type_2: "Type_2 · Specialty Facility",
+  Other: "Other Product",
 };
 
 const LENDER_LABELS = {
-  267278: "267278 — Primary Lender",
-  251804: "251804 — Partner Lender B",
-  267277: "267277 — Partner Lender C",
+  267278: "267278 · Primary Lender",
+  251804: "251804 · Partner B",
+  267277: "267277 · Partner C",
+};
+
+const SHORT_PRESET_NAMES = {
+  "Low-Risk Repeat Borrower": "Low-risk repeat",
+  "Medium-Risk Repeat (Prior Defaults)": "Prior defaults",
+  "High-Risk First-Time Applicant": "New applicant",
 };
 
 const DEFAULT_FORM = {
@@ -79,13 +85,11 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
   const [error, setError] = useState("");
   const [activeSample, setActiveSample] = useState(null);
 
-  // Customer ID Lookup state
   const [custQuery, setCustQuery] = useState("");
   const [custMatches, setCustMatches] = useState([]);
   const [lookupOpen, setLookupOpen] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState(null);
 
-  // Save Decision Audit state
   const [finalDecision, setFinalDecision] = useState("Approve");
   const [officerNote, setOfficerNote] = useState("");
   const [savingDecision, setSavingDecision] = useState(false);
@@ -100,7 +104,6 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
 
   const isRepeat = form.new_versus_repeat === "Repeat Loan";
 
-  // Debounced Customer ID lookup
   useEffect(() => {
     const timer = setTimeout(() => {
       searchCustomers(custQuery, 6)
@@ -215,6 +218,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
     );
     setActiveSample(sample.name);
     setSelectedCustomerId(null);
+    setCustQuery("");
     setBaseline(null);
     setOfficerNote("");
     runScore(merged);
@@ -280,7 +284,8 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
     try {
       const label = selectedCustomerId
         ? `Customer #${selectedCustomerId}`
-        : activeSample || `${form.new_versus_repeat} (${Number(form.total_amount).toLocaleString()} KES)`;
+        : activeSample ||
+          `${form.new_versus_repeat} (${Number(form.total_amount).toLocaleString()} KES)`;
 
       await saveDecision({
         customer_id: selectedCustomerId,
@@ -317,40 +322,38 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
   };
 
   return (
-    <div className="two-col">
-      <section className="card">
-        <div className="card-head">
+    <div className="workspace-grid">
+      <section className="panel">
+        <div className="panel-head-row">
           <div>
             <h2>Loan Application</h2>
-            <p className="muted">
-              Look up an existing borrower by ID, load a preset, or enter origination terms manually.
-            </p>
+            <p className="muted">Search an existing borrower ID or enter origination terms.</p>
           </div>
+
+          {samples.length > 0 && (
+            <div className="preset-links" role="group" aria-label="Sample presets">
+              <span className="preset-caption">Presets:</span>
+              {samples.map((s) => (
+                <button
+                  key={s.name}
+                  type="button"
+                  className={`text-preset ${activeSample === s.name ? "active" : ""}`}
+                  onClick={() => applySample(s)}
+                  title={s.description}
+                >
+                  {SHORT_PRESET_NAMES[s.name] || s.name}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Existing Customer ID Auto-Fill Lookup */}
-        <div className="lookup-box">
-          <div className="lookup-head">
-            <span className="strip-label">Existing Customer Lookup</span>
-            {selectedCustomerId && (
-              <span className="loaded-cust-pill mono">
-                Loaded #{selectedCustomerId}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCustomerId(null);
-                    setCustQuery("");
-                  }}
-                >
-                  &times;
-                </button>
-              </span>
-            )}
-          </div>
+        {/* Clean inline customer search (no box-in-box clutter) */}
+        <div className="lookup-inline">
           <div className="lookup-input-wrap">
             <input
               type="text"
-              placeholder="Search Customer ID (e.g. 308977) to auto-fill history..."
+              placeholder="Look up Customer ID (e.g. 308977) to auto-fill history..."
               value={custQuery}
               onFocus={() => setLookupOpen(true)}
               onBlur={() => setTimeout(() => setLookupOpen(false), 180)}
@@ -359,6 +362,18 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
                 setLookupOpen(true);
               }}
             />
+            {selectedCustomerId && (
+              <button
+                type="button"
+                className="clear-cust-btn mono"
+                onClick={() => {
+                  setSelectedCustomerId(null);
+                  setCustQuery("");
+                }}
+              >
+                #{selectedCustomerId} &times;
+              </button>
+            )}
             {lookupOpen && custMatches.length > 0 && (
               <div className="lookup-dropdown">
                 {custMatches.map((c) => (
@@ -372,7 +387,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
                       <strong className="mono">#{c.customer_id}</strong>
                       <span className="muted small">
                         {" "}
-                        &bull; {c.cust_settled_loans} settled &bull; max{" "}
+                        &middot; {c.cust_settled_loans} settled &middot; max{" "}
                         {Math.round(c.cust_prev_max_amount).toLocaleString()} KES
                       </span>
                     </div>
@@ -390,48 +405,32 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
           </div>
         </div>
 
-        {samples.length > 0 && (
-          <div className="sample-strip">
-            <span className="strip-label">Quick Presets:</span>
-            {samples.map((s) => (
-              <button
-                key={s.name}
-                type="button"
-                className={`pill-btn ${activeSample === s.name ? "active" : ""}`}
-                onClick={() => applySample(s)}
-                title={s.description}
-              >
-                {s.name}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="derived-strip">
-          <div className="derived-item">
+        {/* Hairline metric ledger */}
+        <div className="ledger-strip">
+          <div className="ledger-cell">
             <span>Daily Burden</span>
             <strong className="mono">
               {Math.round(derived.dailyBurden).toLocaleString()} KES/d
             </strong>
           </div>
-          <div className="derived-item">
+          <div className="ledger-cell">
             <span>Lender Share</span>
             <strong className="mono">{derived.fundedPct.toFixed(0)}%</strong>
           </div>
           {isRepeat && derived.defaultRate !== null && (
-            <div className="derived-item">
-              <span>Past Default Rate</span>
+            <div className="ledger-cell">
+              <span>Prior Default Rate</span>
               <strong
-                className={`mono ${derived.defaultRate > 0 ? "warn-text" : "good-text"}`}
+                className={`mono ${derived.defaultRate > 0 ? "text-decline" : "text-approve"}`}
               >
                 {derived.defaultRate.toFixed(1)}%
               </strong>
             </div>
           )}
           {isRepeat && derived.vsMax !== null && (
-            <div className="derived-item">
-              <span>Size vs Past Max</span>
-              <strong className={`mono ${derived.vsMax > 1.25 ? "warn-text" : ""}`}>
+            <div className="ledger-cell">
+              <span>vs. Past Max</span>
+              <strong className={`mono ${derived.vsMax > 1.25 ? "text-review" : ""}`}>
                 {derived.vsMax.toFixed(2)}&times;
               </strong>
             </div>
@@ -439,7 +438,26 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
         </div>
 
         <form onSubmit={handleSubmit} className="loan-form">
-          <div className="section-label">1. Loan Origination</div>
+          <div className="form-section-head">
+            <span>Origination Terms</span>
+            <div className="segmented" role="group" aria-label="Borrower type">
+              <button
+                type="button"
+                className={isRepeat ? "active" : ""}
+                onClick={() => updateField("new_versus_repeat", "Repeat Loan")}
+              >
+                Repeat Borrower
+              </button>
+              <button
+                type="button"
+                className={!isRepeat ? "active" : ""}
+                onClick={() => updateField("new_versus_repeat", "New Loan")}
+              >
+                New Applicant
+              </button>
+            </div>
+          </div>
+
           <div className="field-grid">
             <label>
               Total Loan Amount (KES)
@@ -452,9 +470,10 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
                 onChange={(e) => updateField("total_amount", e.target.value)}
               />
             </label>
+
             <label>
               <div className="label-row">
-                <span>Amount Funded by Lender (KES)</span>
+                <span>Funded by Lender (KES)</span>
                 <span className="inline-check">
                   <input
                     type="checkbox"
@@ -477,7 +496,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
 
             <div className="duration-field">
               <label>
-                Duration (Days)
+                Term Duration (Days)
                 <input
                   type="number"
                   min="1"
@@ -492,7 +511,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
                   <button
                     key={d}
                     type="button"
-                    className={`mini-chip ${Number(form.duration) === d ? "active" : ""}`}
+                    className={`term-chip mono ${Number(form.duration) === d ? "active" : ""}`}
                     onClick={() => updateField("duration", d)}
                   >
                     {d}d
@@ -502,18 +521,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
             </div>
 
             <label>
-              Borrower Type
-              <select
-                value={form.new_versus_repeat}
-                onChange={(e) => updateField("new_versus_repeat", e.target.value)}
-              >
-                <option value="Repeat Loan">Repeat Loan</option>
-                <option value="New Loan">New Loan (First-Time)</option>
-              </select>
-            </label>
-
-            <label>
-              Loan Product Type
+              Loan Product
               <select
                 value={form.loan_type}
                 onChange={(e) => updateField("loan_type", e.target.value)}
@@ -542,7 +550,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
             </label>
 
             <label>
-              Country
+              Market
               <select
                 value={form.country_id}
                 onChange={(e) => updateField("country_id", e.target.value)}
@@ -553,12 +561,15 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
             </label>
           </div>
 
-          <div className="section-label">2. Point-in-Time Customer History</div>
+          <div className="form-section-head">
+            <span>Borrower Repayment History</span>
+          </div>
+
           {!isRepeat ? (
-            <div className="cold-start-note">
-              First-time borrower selected — historical repayment fields are hidden and evaluated as
-              a new-to-credit application.
-            </div>
+            <p className="cold-start-copy">
+              First-time applicant selected &mdash; historical repayment fields are omitted and
+              scored as a new-to-credit file.
+            </p>
           ) : (
             <div className="field-grid">
               <label>
@@ -627,7 +638,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
                 />
               </label>
               <label>
-                Past Max Loan Amount (KES)
+                Past Max Amount (KES)
                 <input
                   type="number"
                   min="1"
@@ -637,7 +648,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
                 />
               </label>
               <label>
-                Past Average Loan Amount (KES)
+                Past Average Amount (KES)
                 <input
                   type="number"
                   min="1"
@@ -647,12 +658,12 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
                 />
               </label>
               <label>
-                Previous Loan Type
+                Previous Loan Product
                 <select
                   value={form.cust_prev_loan_type || ""}
                   onChange={(e) => updateField("cust_prev_loan_type", e.target.value)}
                 >
-                  <option value="">None / Same</option>
+                  <option value="">Same / None</option>
                   {loanTypes.map((lt) => (
                     <option key={lt} value={lt}>
                       {LOAN_TYPE_LABELS[lt] || lt}
@@ -664,8 +675,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
           )}
 
           {validationErrors.length > 0 && (
-            <div className="alert error" style={{ marginTop: 14 }}>
-              <strong>Please fix input rules:</strong>
+            <div className="alert error" style={{ marginTop: 16 }}>
               <ul>
                 {validationErrors.map((e, i) => (
                   <li key={i}>{e}</li>
@@ -675,7 +685,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
           )}
 
           {error && (
-            <div className="alert error" style={{ marginTop: 14 }}>
+            <div className="alert error" style={{ marginTop: 16 }}>
               {error}
             </div>
           )}
@@ -685,17 +695,17 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
             className="primary-btn"
             disabled={loading || validationErrors.length > 0}
           >
-            {loading ? "Scoring Applicant..." : "Calculate Credit Score"}
+            {loading ? "Evaluating..." : "Evaluate Application"}
           </button>
         </form>
       </section>
 
-      <section className="stack sticky-col">
+      <aside className="stack sticky-col">
         {result ? (
           <>
             {result.out_of_domain && (
               <div className="alert warning">
-                <strong>Out-of-Domain Guardrail Triggered</strong>
+                <strong>Out-of-Domain Notice</strong>
                 <ul>
                   {result.warnings.map((w, i) => (
                     <li key={i}>{w}</li>
@@ -704,7 +714,7 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
               </div>
             )}
 
-            <div className="card">
+            <div className="panel">
               <ScoreGauge
                 result={result}
                 thresholds={modelInfo?.thresholds}
@@ -722,18 +732,13 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
               onApplyOffer={handleApplyOffer}
             />
 
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <h3>Key Underwriting Factors</h3>
-                  <p className="muted">
-                    Plain-English rationale and per-applicant risk drivers.
-                  </p>
-                </div>
+            <div className="panel">
+              <div className="panel-head">
+                <h3>Key Underwriting Factors</h3>
               </div>
 
               {result.plain_english_summary?.length > 0 && (
-                <ul className="plain-summary">
+                <ul className="rationale-list">
                   {result.plain_english_summary.map((line, idx) => (
                     <li key={idx}>{line}</li>
                   ))}
@@ -743,15 +748,9 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
               <ShapChart reasons={result.top_reasons} />
             </div>
 
-            {/* Record Underwriting Decision to Audit Log */}
-            <div className="card save-card">
-              <div className="card-head">
-                <div>
-                  <h3>Record Underwriting Decision</h3>
-                  <p className="muted">
-                    Log final disposition and optional underwriter notes to the audit trail.
-                  </p>
-                </div>
+            <div className="panel">
+              <div className="panel-head">
+                <h3>Log Final Decision</h3>
               </div>
               <div className="save-row">
                 <select
@@ -759,34 +758,34 @@ export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
                   onChange={(e) => setFinalDecision(e.target.value)}
                   aria-label="Final underwriting decision"
                 >
-                  <option value="Approve">Final: Approve</option>
-                  <option value="Manual Review">Final: Manual Review</option>
-                  <option value="Decline">Final: Decline</option>
+                  <option value="Approve">Approve</option>
+                  <option value="Manual Review">Manual Review</option>
+                  <option value="Decline">Decline</option>
                 </select>
                 <input
                   type="text"
-                  placeholder="Optional officer note (e.g. Verified M-Pesa statement)"
+                  placeholder="Underwriter note (optional)"
                   value={officerNote}
                   onChange={(e) => setOfficerNote(e.target.value)}
                 />
                 <button
                   type="button"
-                  className="save-btn"
+                  className="outline-btn dark"
                   disabled={savingDecision}
                   onClick={handleSaveDecision}
                 >
-                  {savingDecision ? "Saving..." : "Save Decision"}
+                  {savingDecision ? "Saving..." : "Save"}
                 </button>
               </div>
               {savedToast && <div className="saved-toast">{savedToast}</div>}
             </div>
           </>
         ) : (
-          <div className="card empty-state">
-            <p className="muted">Submit the application form to generate a credit score.</p>
+          <div className="panel">
+            <p className="muted">Submit the application to generate a credit recommendation.</p>
           </div>
         )}
-      </section>
+      </aside>
     </div>
   );
 }
