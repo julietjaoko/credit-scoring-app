@@ -56,6 +56,18 @@ class ShapReason(BaseModel):
     direction: Literal["increases_risk", "decreases_risk"]
 
 
+class CounterOffer(BaseModel):
+    title: str
+    new_total_amount: float
+    new_amount_funded_by_lender: float
+    new_duration: int
+    new_default_probability: float
+    new_credit_score: int
+    new_decision: Literal["Approve", "Manual Review", "Decline"]
+    pd_reduction: float
+    changes: list[str]
+
+
 class PredictionResponse(BaseModel):
     default_probability: float
     raw_model_probability: float
@@ -63,6 +75,7 @@ class PredictionResponse(BaseModel):
     risk_band: Literal["Low", "Medium", "High"]
     decision: Literal["Approve", "Manual Review", "Decline"]
     top_reasons: list[ShapReason]
+    counter_offers: list[CounterOffer]
     out_of_domain: bool
     warnings: list[str]
     model_version: str

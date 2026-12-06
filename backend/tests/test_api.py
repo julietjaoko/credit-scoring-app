@@ -52,6 +52,24 @@ def test_predict_sample_applicants_ordering(client: TestClient):
     assert decisions == ["Approve", "Manual Review", "Decline"]
 
 
+def test_counterfactual_counter_offers_for_declined_loan(client: TestClient):
+    samples = client.get("/sample-applicants").json()
+    # Approved loan needs no counter-offers
+    low = client.post("/predict", json=samples[0]["payload"]).json()
+    assert low["decision"] == "Approve"
+    assert low["counter_offers"] == []
+
+    # High-risk / declined loan gets strictly lower-PD counter-offers
+    high = client.post("/predict", json=samples[2]["payload"]).json()
+    assert high["decision"] == "Decline"
+    assert len(high["counter_offers"]) >= 1
+    for offer in high["counter_offers"]:
+        assert offer["new_default_probability"] < high["default_probability"]
+        assert offer["pd_reduction"] > 0
+        assert offer["new_credit_score"] >= high["credit_score"]
+        assert len(offer["changes"]) >= 1
+
+
 def test_guardrail_rejects_zero_funded_and_invalid_history(client: TestClient):
     zero_funded = {
         "total_amount": 5000,

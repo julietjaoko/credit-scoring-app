@@ -159,6 +159,12 @@ class CreditScorer:
             )
         out_of_domain = len(warnings) > 0
 
+        counter_offers = (
+            self.suggest_counter_offers(payload, cal_pd, decision)
+            if decision != "Approve"
+            else []
+        )
+
         return {
             "default_probability": round(cal_pd, 4),
             "raw_model_probability": round(raw_pd, 4),
@@ -166,10 +172,171 @@ class CreditScorer:
             "risk_band": risk_band,
             "decision": decision,
             "top_reasons": reasons,
+            "counter_offers": counter_offers,
             "out_of_domain": out_of_domain,
             "warnings": warnings,
             "model_version": self.bundle.get("version", "1.0.0"),
         }
+
+    def suggest_counter_offers(
+        self,
+        payload: dict[str, Any],
+        current_pd: float,
+        current_decision: str,
+        max_offers: int = 3,
+    ) -> list[dict[str, Any]]:
+        """Search realistic loan amount & duration adjustments in one vectorized batch call.
+
+        Returns up to `max_offers` distinct counter-offers that meaningfully reduce default risk
+        (prioritizing offers that upgrade the underwriting decision with minimal size reduction).
+        """
+        import pandas as pd
+
+        orig_amt = float(payload["total_amount"])
+        orig_funded = float(payload.get("amount_funded_by_lender", orig_amt))
+        fund_ratio = np.clip(orig_funded / orig_amt, 0.05, 1.0) if orig_amt > 0 else 1.0
+        orig_dur = int(round(float(payload["duration"])))
+
+        # Build candidate (amount, duration) pairs: amount-only, duration-only, and combined
+        amt_multipliers = [0.85, 0.70, 0.55, 0.40, 0.25]
+        dur_options = [7, 14, 30, 60, 90]
+
+        def _round_amt(val: float) -> float:
+            step = 500.0 if val >= 5000 else 100.0
+            return max(500.0, round(val / step) * step)
+
+        seen_pairs: set[tuple[float, int]] = {(round(orig_amt, 2), orig_dur)}
+        candidates: list[dict[str, Any]] = []
+
+        def _add_candidate(new_amt: float, new_dur: int, kind: str) -> None:
+            a = _round_amt(new_amt) if kind != "duration" else orig_amt
+            key = (round(a, 2), int(new_dur))
+            if key in seen_pairs or a <= 0 or new_dur < 1:
+                return
+            seen_pairs.add(key)
+            new_funded = round(min(a, max(100.0, a * fund_ratio)), 2)
+            cand_payload = {
+                **payload,
+                "total_amount": a,
+                "amount_funded_by_lender": new_funded,
+                "duration": int(new_dur),
+            }
+            candidates.append(
+                {
+                    "kind": kind,
+                    "new_amt": a,
+                    "new_funded": new_funded,
+                    "new_dur": int(new_dur),
+                    "payload": cand_payload,
+                }
+            )
+
+        for mult in amt_multipliers:
+            _add_candidate(orig_amt * mult, orig_dur, "amount")
+        for d in dur_options:
+            if d != orig_dur:
+                _add_candidate(orig_amt, d, "duration")
+        for mult in (0.75, 0.50, 0.35):
+            for d in (7, 14, 30, 60):
+                if d != orig_dur:
+                    _add_candidate(orig_amt * mult, d, "combined")
+
+        if not candidates:
+            return []
+
+        X_batch = pd.concat(
+            [build_single_loan_features(c["payload"], self.keep_loan_types) for c in candidates],
+            ignore_index=True,
+        )
+        raw_pds = self.pipeline.predict_proba(X_batch)[:, 1]
+        cal_pds = apply_platt_calibrator(self.calibrator, raw_pds)
+
+        approve_max = self.thresholds["approve_max_pd"]
+        review_max = self.thresholds["review_max_pd"]
+        tier_rank = {"Decline": 0, "Manual Review": 1, "Approve": 2}
+        curr_rank = tier_rank.get(current_decision, 0)
+
+        scored: list[dict[str, Any]] = []
+        for c, new_pd in zip(candidates, cal_pds):
+            new_pd_f = float(new_pd)
+            pd_drop = current_pd - new_pd_f
+            if pd_drop < 0.004:
+                continue  # Ignore negligible noise (<0.4 percentage point improvement)
+
+            new_dec = (
+                "Approve"
+                if new_pd_f < approve_max
+                else ("Manual Review" if new_pd_f < review_max else "Decline")
+            )
+            changes = []
+            if abs(c["new_amt"] - orig_amt) >= 1.0:
+                changes.append(f"Loan amount: {orig_amt:,.0f} → {c['new_amt']:,.0f} KES")
+            if c["new_dur"] != orig_dur:
+                changes.append(f"Duration: {orig_dur}d → {c['new_dur']}d")
+
+            if c["kind"] == "amount":
+                title = f"Reduce principal to {c['new_amt']:,.0f} KES"
+            elif c["kind"] == "duration":
+                title = f"Adjust term to {c['new_dur']} days"
+            else:
+                title = f"{c['new_amt']:,.0f} KES over {c['new_dur']} days"
+
+            scored.append(
+                {
+                    "kind": c["kind"],
+                    "rank_gain": tier_rank[new_dec] - curr_rank,
+                    "amt_keep_ratio": c["new_amt"] / max(orig_amt, 1.0),
+                    "offer": {
+                        "title": title,
+                        "new_total_amount": round(c["new_amt"], 2),
+                        "new_amount_funded_by_lender": round(c["new_funded"], 2),
+                        "new_duration": c["new_dur"],
+                        "new_default_probability": round(new_pd_f, 4),
+                        "new_credit_score": _probability_to_credit_score(new_pd_f),
+                        "new_decision": new_dec,
+                        "pd_reduction": round(pd_drop, 4),
+                        "changes": changes,
+                    },
+                }
+            )
+
+        if not scored:
+            return []
+
+        # Prefer: 1) decision tier upgrade, 2) highest PD reduction, 3) keeping larger loan amount
+        scored.sort(
+            key=lambda x: (
+                x["rank_gain"],
+                round(x["offer"]["pd_reduction"], 3),
+                x["amt_keep_ratio"],
+            ),
+            reverse=True,
+        )
+
+        # Pick diverse best offers (at most one best per strategy kind first, then fill up to max_offers)
+        chosen: list[dict[str, Any]] = []
+        used_kinds: set[str] = set()
+        used_keys: set[tuple[float, int]] = set()
+
+        for item in scored:
+            k = (item["offer"]["new_total_amount"], item["offer"]["new_duration"])
+            if item["kind"] not in used_kinds and k not in used_keys:
+                chosen.append(item["offer"])
+                used_kinds.add(item["kind"])
+                used_keys.add(k)
+                if len(chosen) >= max_offers:
+                    break
+
+        if len(chosen) < max_offers:
+            for item in scored:
+                k = (item["offer"]["new_total_amount"], item["offer"]["new_duration"])
+                if k not in used_keys:
+                    chosen.append(item["offer"])
+                    used_keys.add(k)
+                    if len(chosen) >= max_offers:
+                        break
+
+        return chosen
 
     def predict_batch(self, feat_df: Any) -> Any:
         """Vectorized batch scoring for a feature DataFrame (e.g. from build_test_dataset).

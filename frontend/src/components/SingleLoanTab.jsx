@@ -1,7 +1,28 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { predictSingleLoan } from "../api";
 import ScoreGauge from "./ScoreGauge";
 import ShapChart from "./ShapChart";
+import CounterOfferCard from "./CounterOfferCard";
+
+const DURATION_CHIPS = [7, 14, 30, 60, 90];
+
+const LOAN_TYPE_LABELS = {
+  Type_7: "Type_7 — Weekly Micro-Loan",
+  Type_4: "Type_4 — Short-Term Working Capital",
+  Type_5: "Type_5 — Biweekly Business Loan",
+  Type_10: "Type_10 — SME Installment",
+  Type_9: "Type_9 — Extended Term Loan",
+  Type_1: "Type_1 — Legacy Micro-Loan",
+  Type_6: "Type_6 — Bridge Facility",
+  Type_2: "Type_2 — Specialty Facility",
+  Other: "Other / Custom Product",
+};
+
+const LENDER_LABELS = {
+  267278: "267278 — Primary Lender",
+  251804: "251804 — Partner Lender B",
+  267277: "267277 — Partner Lender C",
+};
 
 const DEFAULT_FORM = {
   total_amount: 6000,
@@ -51,7 +72,9 @@ function toPayload(f) {
 
 export default function SingleLoanTab({ samples, modelInfo }) {
   const [form, setForm] = useState(DEFAULT_FORM);
+  const [fullyFunded, setFullyFunded] = useState(true);
   const [result, setResult] = useState(null);
+  const [baseline, setBaseline] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [activeSample, setActiveSample] = useState(null);
@@ -62,6 +85,48 @@ export default function SingleLoanTab({ samples, modelInfo }) {
   const loanTypes = modelInfo?.keep_loan_types?.length
     ? modelInfo.keep_loan_types
     : ["Type_7", "Type_4", "Type_5", "Type_10", "Type_9", "Type_1"];
+
+  const isRepeat = form.new_versus_repeat === "Repeat Loan";
+
+  // Live client-side inline validation
+  const validationErrors = useMemo(() => {
+    const errs = [];
+    const total = Number(form.total_amount);
+    const funded = Number(form.amount_funded_by_lender);
+    const dur = Number(form.duration);
+    if (!total || total <= 0) errs.push("Total loan amount must be greater than 0.");
+    if (!funded || funded <= 0) errs.push("Amount funded by lender must be greater than 0.");
+    if (total > 0 && funded > total) errs.push("Funded amount cannot exceed total loan amount.");
+    if (!dur || dur < 1 || dur > 730) errs.push("Duration must be between 1 and 730 days.");
+    if (isRepeat) {
+      const prev = Number(form.cust_prev_loans || 0);
+      const settled = Number(form.cust_settled_loans || 0);
+      const defaults = Number(form.cust_prev_defaults || 0);
+      const open = Number(form.cust_open_loans || 0);
+      if (settled > prev) errs.push("Settled loans cannot exceed prior loans.");
+      if (defaults > settled) errs.push("Prior defaults cannot exceed settled loans.");
+      if (open > prev) errs.push("Open loans cannot exceed prior loans.");
+    }
+    return errs;
+  }, [form, isRepeat]);
+
+  // Live derived metrics preview (updates as the officer types)
+  const derived = useMemo(() => {
+    const total = Math.max(Number(form.total_amount) || 0, 0);
+    const funded = Math.max(Number(form.amount_funded_by_lender) || 0, 0);
+    const dur = Math.max(Number(form.duration) || 1, 1);
+    const dailyBurden = total / dur;
+    const fundedPct = total > 0 ? Math.min(100, (funded / total) * 100) : 0;
+
+    const settled = Number(form.cust_settled_loans || 0);
+    const defaults = Number(form.cust_prev_defaults || 0);
+    const defaultRate = isRepeat && settled > 0 ? (defaults / settled) * 100 : null;
+
+    const prevMax = Number(form.cust_prev_max_amount || 0);
+    const vsMax = isRepeat && prevMax > 0 && total > 0 ? total / prevMax : null;
+
+    return { dailyBurden, fundedPct, defaultRate, vsMax };
+  }, [form, isRepeat]);
 
   const runScore = async (formState) => {
     setLoading(true);
@@ -76,12 +141,14 @@ export default function SingleLoanTab({ samples, modelInfo }) {
     }
   };
 
-  // Auto-score the first sample on mount so the user sees an immediate live result
   useEffect(() => {
     if (samples.length > 0 && !result) {
       const first = samples[0];
       const merged = { ...DEFAULT_FORM, ...first.payload };
       setForm(merged);
+      setFullyFunded(
+        Number(merged.amount_funded_by_lender) === Number(merged.total_amount)
+      );
       setActiveSample(first.name);
       runScore(merged);
     }
@@ -89,7 +156,20 @@ export default function SingleLoanTab({ samples, modelInfo }) {
 
   const updateField = (key, value) => {
     setActiveSample(null);
-    setForm((prev) => ({ ...prev, [key]: value }));
+    setForm((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === "total_amount" && fullyFunded) {
+        next.amount_funded_by_lender = value;
+      }
+      return next;
+    });
+  };
+
+  const handleToggleFullyFunded = (checked) => {
+    setFullyFunded(checked);
+    if (checked) {
+      setForm((prev) => ({ ...prev, amount_funded_by_lender: prev.total_amount }));
+    }
   };
 
   const applySample = (sample) => {
@@ -108,16 +188,38 @@ export default function SingleLoanTab({ samples, modelInfo }) {
       ...sample.payload,
     };
     setForm(merged);
+    setFullyFunded(
+      Number(merged.amount_funded_by_lender) === Number(merged.total_amount)
+    );
     setActiveSample(sample.name);
+    setBaseline(null);
     runScore(merged);
+  };
+
+  const handleApplyOffer = (offer) => {
+    // Automatically pin current result as baseline so the officer sees the exact before/after delta
+    if (result && !baseline) {
+      setBaseline(result);
+    }
+    const next = {
+      ...form,
+      total_amount: offer.new_total_amount,
+      amount_funded_by_lender: offer.new_amount_funded_by_lender,
+      duration: offer.new_duration,
+    };
+    setForm(next);
+    setFullyFunded(
+      Math.abs(offer.new_amount_funded_by_lender - offer.new_total_amount) < 1
+    );
+    setActiveSample(null);
+    runScore(next);
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (validationErrors.length > 0) return;
     runScore(form);
   };
-
-  const isRepeat = form.new_versus_repeat === "Repeat Loan";
 
   return (
     <div className="two-col">
@@ -125,7 +227,9 @@ export default function SingleLoanTab({ samples, modelInfo }) {
         <div className="card-head">
           <div>
             <h2>Loan Application</h2>
-            <p className="muted">Enter origination details or load a preset borrower profile.</p>
+            <p className="muted">
+              Enter origination details or pick a preset profile to evaluate default risk.
+            </p>
           </div>
         </div>
 
@@ -146,6 +250,36 @@ export default function SingleLoanTab({ samples, modelInfo }) {
           </div>
         )}
 
+        {/* Live derived ratios strip */}
+        <div className="derived-strip">
+          <div className="derived-item">
+            <span>Daily Burden</span>
+            <strong className="mono">{Math.round(derived.dailyBurden).toLocaleString()} KES/d</strong>
+          </div>
+          <div className="derived-item">
+            <span>Lender Share</span>
+            <strong className="mono">{derived.fundedPct.toFixed(0)}%</strong>
+          </div>
+          {isRepeat && derived.defaultRate !== null && (
+            <div className="derived-item">
+              <span>Past Default Rate</span>
+              <strong
+                className={`mono ${derived.defaultRate > 0 ? "warn-text" : "good-text"}`}
+              >
+                {derived.defaultRate.toFixed(1)}%
+              </strong>
+            </div>
+          )}
+          {isRepeat && derived.vsMax !== null && (
+            <div className="derived-item">
+              <span>Size vs Past Max</span>
+              <strong className={`mono ${derived.vsMax > 1.25 ? "warn-text" : ""}`}>
+                {derived.vsMax.toFixed(2)}&times;
+              </strong>
+            </div>
+          )}
+        </div>
+
         <form onSubmit={handleSubmit} className="loan-form">
           <div className="section-label">1. Loan Origination</div>
           <div className="field-grid">
@@ -161,27 +295,54 @@ export default function SingleLoanTab({ samples, modelInfo }) {
               />
             </label>
             <label>
-              Amount Funded by Lender (KES)
+              <div className="label-row">
+                <span>Amount Funded by Lender (KES)</span>
+                <span className="inline-check">
+                  <input
+                    type="checkbox"
+                    checked={fullyFunded}
+                    onChange={(e) => handleToggleFullyFunded(e.target.checked)}
+                  />
+                  100%
+                </span>
+              </div>
               <input
                 type="number"
-                min="0"
+                min="1"
                 step="any"
                 required
+                disabled={fullyFunded}
                 value={form.amount_funded_by_lender}
                 onChange={(e) => updateField("amount_funded_by_lender", e.target.value)}
               />
             </label>
-            <label>
-              Duration (Days)
-              <input
-                type="number"
-                min="1"
-                max="730"
-                required
-                value={form.duration}
-                onChange={(e) => updateField("duration", e.target.value)}
-              />
-            </label>
+
+            <div className="duration-field">
+              <label>
+                Duration (Days)
+                <input
+                  type="number"
+                  min="1"
+                  max="730"
+                  required
+                  value={form.duration}
+                  onChange={(e) => updateField("duration", e.target.value)}
+                />
+              </label>
+              <div className="chip-row">
+                {DURATION_CHIPS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`mini-chip ${Number(form.duration) === d ? "active" : ""}`}
+                    onClick={() => updateField("duration", d)}
+                  >
+                    {d}d
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <label>
               Borrower Type
               <select
@@ -189,9 +350,10 @@ export default function SingleLoanTab({ samples, modelInfo }) {
                 onChange={(e) => updateField("new_versus_repeat", e.target.value)}
               >
                 <option value="Repeat Loan">Repeat Loan</option>
-                <option value="New Loan">New Loan</option>
+                <option value="New Loan">New Loan (First-Time)</option>
               </select>
             </label>
+
             <label>
               Loan Product Type
               <select
@@ -200,25 +362,27 @@ export default function SingleLoanTab({ samples, modelInfo }) {
               >
                 {loanTypes.map((lt) => (
                   <option key={lt} value={lt}>
-                    {lt}
+                    {LOAN_TYPE_LABELS[lt] || lt}
                   </option>
                 ))}
-                <option value="Other">Other</option>
+                <option value="Other">{LOAN_TYPE_LABELS.Other}</option>
               </select>
             </label>
+
             <label>
-              Lender ID
+              Lender
               <select
                 value={form.lender_id}
                 onChange={(e) => updateField("lender_id", Number(e.target.value))}
               >
                 {lenders.map((lid) => (
                   <option key={lid} value={lid}>
-                    {lid}
+                    {LENDER_LABELS[lid] || `Lender ${lid}`}
                   </option>
                 ))}
               </select>
             </label>
+
             <label>
               Country
               <select
@@ -231,131 +395,144 @@ export default function SingleLoanTab({ samples, modelInfo }) {
             </label>
           </div>
 
-          <div className="section-label">
-            2. Point-in-Time Customer History{" "}
-            {!isRepeat && <span className="tag">Disabled for New Loan</span>}
-          </div>
-          <div className={`field-grid ${!isRepeat ? "disabled-grid" : ""}`}>
-            <label>
-              Prior Loans
-              <input
-                type="number"
-                min="0"
-                disabled={!isRepeat}
-                value={form.cust_prev_loans}
-                onChange={(e) => updateField("cust_prev_loans", e.target.value)}
-              />
-            </label>
-            <label>
-              Settled Loans
-              <input
-                type="number"
-                min="0"
-                disabled={!isRepeat}
-                value={form.cust_settled_loans}
-                onChange={(e) => updateField("cust_settled_loans", e.target.value)}
-              />
-            </label>
-            <label>
-              Prior Defaults
-              <input
-                type="number"
-                min="0"
-                disabled={!isRepeat}
-                value={form.cust_prev_defaults}
-                onChange={(e) => updateField("cust_prev_defaults", e.target.value)}
-              />
-            </label>
-            <label>
-              Currently Open Loans
-              <input
-                type="number"
-                min="0"
-                disabled={!isRepeat}
-                value={form.cust_open_loans}
-                onChange={(e) => updateField("cust_open_loans", e.target.value)}
-              />
-            </label>
-            <label>
-              Days Since Last Loan
-              <input
-                type="number"
-                min="0"
-                step="any"
-                disabled={!isRepeat}
-                value={form.cust_days_since_last_loan ?? ""}
-                onChange={(e) => updateField("cust_days_since_last_loan", e.target.value)}
-              />
-            </label>
-            <label>
-              Customer Tenure (Days)
-              <input
-                type="number"
-                min="0"
-                step="any"
-                disabled={!isRepeat}
-                value={form.cust_tenure_days ?? ""}
-                onChange={(e) => updateField("cust_tenure_days", e.target.value)}
-              />
-            </label>
-            <label>
-              Loans in Last 30 Days
-              <input
-                type="number"
-                min="0"
-                disabled={!isRepeat}
-                value={form.cust_loans_last_30d}
-                onChange={(e) => updateField("cust_loans_last_30d", e.target.value)}
-              />
-            </label>
-            <label>
-              Past Max Loan Amount
-              <input
-                type="number"
-                min="1"
-                step="any"
-                disabled={!isRepeat}
-                value={form.cust_prev_max_amount ?? ""}
-                onChange={(e) => updateField("cust_prev_max_amount", e.target.value)}
-              />
-            </label>
-            <label>
-              Past Average Loan Amount
-              <input
-                type="number"
-                min="1"
-                step="any"
-                disabled={!isRepeat}
-                value={form.cust_prev_mean_amount ?? ""}
-                onChange={(e) => updateField("cust_prev_mean_amount", e.target.value)}
-              />
-            </label>
-            <label>
-              Previous Loan Type
-              <select
-                disabled={!isRepeat}
-                value={form.cust_prev_loan_type || ""}
-                onChange={(e) => updateField("cust_prev_loan_type", e.target.value)}
-              >
-                <option value="">None / Same</option>
-                {loanTypes.map((lt) => (
-                  <option key={lt} value={lt}>
-                    {lt}
-                  </option>
+          <div className="section-label">2. Point-in-Time Customer History</div>
+          {!isRepeat ? (
+            <div className="cold-start-note">
+              First-time borrower selected — historical repayment fields are hidden and handled
+              natively by XGBoost as a cold-start application.
+            </div>
+          ) : (
+            <div className="field-grid">
+              <label>
+                Prior Loans
+                <input
+                  type="number"
+                  min="0"
+                  value={form.cust_prev_loans}
+                  onChange={(e) => updateField("cust_prev_loans", e.target.value)}
+                />
+              </label>
+              <label>
+                Settled Loans
+                <input
+                  type="number"
+                  min="0"
+                  value={form.cust_settled_loans}
+                  onChange={(e) => updateField("cust_settled_loans", e.target.value)}
+                />
+              </label>
+              <label>
+                Prior Defaults
+                <input
+                  type="number"
+                  min="0"
+                  value={form.cust_prev_defaults}
+                  onChange={(e) => updateField("cust_prev_defaults", e.target.value)}
+                />
+              </label>
+              <label>
+                Currently Open Loans
+                <input
+                  type="number"
+                  min="0"
+                  value={form.cust_open_loans}
+                  onChange={(e) => updateField("cust_open_loans", e.target.value)}
+                />
+              </label>
+              <label>
+                Days Since Last Loan
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={form.cust_days_since_last_loan ?? ""}
+                  onChange={(e) => updateField("cust_days_since_last_loan", e.target.value)}
+                />
+              </label>
+              <label>
+                Customer Tenure (Days)
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={form.cust_tenure_days ?? ""}
+                  onChange={(e) => updateField("cust_tenure_days", e.target.value)}
+                />
+              </label>
+              <label>
+                Loans in Last 30 Days
+                <input
+                  type="number"
+                  min="0"
+                  value={form.cust_loans_last_30d}
+                  onChange={(e) => updateField("cust_loans_last_30d", e.target.value)}
+                />
+              </label>
+              <label>
+                Past Max Loan Amount (KES)
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={form.cust_prev_max_amount ?? ""}
+                  onChange={(e) => updateField("cust_prev_max_amount", e.target.value)}
+                />
+              </label>
+              <label>
+                Past Average Loan Amount (KES)
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={form.cust_prev_mean_amount ?? ""}
+                  onChange={(e) => updateField("cust_prev_mean_amount", e.target.value)}
+                />
+              </label>
+              <label>
+                Previous Loan Type
+                <select
+                  value={form.cust_prev_loan_type || ""}
+                  onChange={(e) => updateField("cust_prev_loan_type", e.target.value)}
+                >
+                  <option value="">None / Same</option>
+                  {loanTypes.map((lt) => (
+                    <option key={lt} value={lt}>
+                      {LOAN_TYPE_LABELS[lt] || lt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
+          {validationErrors.length > 0 && (
+            <div className="alert error" style={{ marginTop: 14 }}>
+              <strong>Please fix input rules:</strong>
+              <ul>
+                {validationErrors.map((e, i) => (
+                  <li key={i}>{e}</li>
                 ))}
-              </select>
-            </label>
-          </div>
+              </ul>
+            </div>
+          )}
 
-          {error && <div className="alert error">{error}</div>}
+          {error && (
+            <div className="alert error" style={{ marginTop: 14 }}>
+              {error}
+            </div>
+          )}
 
-          <button type="submit" className="primary-btn" disabled={loading}>
+          <button
+            type="submit"
+            className="primary-btn"
+            disabled={loading || validationErrors.length > 0}
+          >
             {loading ? "Scoring Applicant..." : "Calculate Credit Score"}
           </button>
         </form>
       </section>
 
-      <section className="stack">
+      <section className="stack sticky-col">
         {result ? (
           <>
             {result.out_of_domain && (
@@ -370,8 +547,22 @@ export default function SingleLoanTab({ samples, modelInfo }) {
             )}
 
             <div className="card">
-              <ScoreGauge result={result} thresholds={modelInfo?.thresholds} />
+              <ScoreGauge
+                result={result}
+                thresholds={modelInfo?.thresholds}
+                baseline={baseline}
+                loading={loading}
+                onToggleBaseline={() =>
+                  setBaseline((prev) => (prev ? null : result))
+                }
+              />
             </div>
+
+            <CounterOfferCard
+              offers={result.counter_offers}
+              currentDecision={result.decision}
+              onApplyOffer={handleApplyOffer}
+            />
 
             <div className="card">
               <div className="card-head">
