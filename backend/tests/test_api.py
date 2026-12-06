@@ -2,16 +2,10 @@
 
 from __future__ import annotations
 
-import io
-from pathlib import Path
-
-import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import app
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="module")
@@ -84,8 +78,8 @@ def test_guardrail_rejects_zero_funded_and_invalid_history(client: TestClient):
     assert res2.status_code == 422
 
 
-def test_out_of_domain_warning_for_ghana_unseen_lender(client: TestClient):
-    ghana_payload = {
+def test_out_of_domain_warning_for_unseen_country_or_lender(client: TestClient):
+    ood_payload = {
         "total_amount": 3000,
         "amount_funded_by_lender": 3000,
         "duration": 14,
@@ -94,43 +88,8 @@ def test_out_of_domain_warning_for_ghana_unseen_lender(client: TestClient):
         "new_versus_repeat": "Repeat Loan",
         "country_id": "Ghana",
     }
-    res = client.post("/predict", json=ghana_payload)
+    res = client.post("/predict", json=ood_payload)
     assert res.status_code == 200
     data = res.json()
     assert data["out_of_domain"] is True
-    assert len(data["warnings"]) == 3  # country + unseen lender + unseen loan_type
-
-
-def test_predict_batch_on_real_test_csv_slice(client: TestClient):
-    test_df = pd.read_csv(ROOT / "data" / "Test.csv")
-    # Build a 30-row mixed slice: 10 modern Kenya + 10 Ghana + 10 zero-funded
-    kenya = test_df[(test_df["country_id"] == "Kenya") & (test_df["Amount_Funded_By_Lender"] > 0)].head(10)
-    ghana = test_df[test_df["country_id"] == "Ghana"].head(10)
-    zero_f = test_df[test_df["Amount_Funded_By_Lender"] == 0].head(10)
-    mixed = pd.concat([kenya, ghana, zero_f], ignore_index=True)
-
-    csv_bytes = mixed.to_csv(index=False).encode("utf-8")
-
-    # 1. JSON mode
-    res = client.post(
-        "/predict-batch?response_format=json&preview_limit=30",
-        files={"file": ("test_slice.csv", io.BytesIO(csv_bytes), "text/csv")},
-    )
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert body["total_rows"] == 30
-    assert body["scored_rows"] == 20
-    assert body["zero_funded_rows"] == 10
-    assert body["out_of_domain_rows"] >= 10
-    assert body["decision_counts"]["Skipped (Zero Funded)"] == 10
-
-    # 2. CSV download mode
-    res_csv = client.post(
-        "/predict-batch?response_format=csv",
-        files={"file": ("test_slice.csv", io.BytesIO(csv_bytes), "text/csv")},
-    )
-    assert res_csv.status_code == 200
-    assert "text/csv" in res_csv.headers["content-type"]
-    out_df = pd.read_csv(io.StringIO(res_csv.text))
-    assert len(out_df) == 30
-    assert (out_df["decision"] == "Skipped (Zero Funded)").sum() == 10
+    assert len(data["warnings"]) == 3

@@ -203,7 +203,7 @@ export default function SingleLoanTab({ samples, modelInfo }) {
                     {lt}
                   </option>
                 ))}
-                <option value="Type_8">Type_8 (Unseen / OOD test)</option>
+                <option value="Other">Other</option>
               </select>
             </label>
             <label>
@@ -217,7 +217,6 @@ export default function SingleLoanTab({ samples, modelInfo }) {
                     {lid}
                   </option>
                 ))}
-                <option value={296542}>296542 (Ghana / OOD test)</option>
               </select>
             </label>
             <label>
@@ -226,8 +225,8 @@ export default function SingleLoanTab({ samples, modelInfo }) {
                 value={form.country_id}
                 onChange={(e) => updateField("country_id", e.target.value)}
               >
-                <option value="Kenya">Kenya (Training domain)</option>
-                <option value="Ghana">Ghana (Out-of-domain)</option>
+                <option value="Kenya">Kenya (KES)</option>
+                <option value="Other">Other</option>
               </select>
             </label>
           </div>

@@ -66,29 +66,3 @@ class PredictionResponse(BaseModel):
     out_of_domain: bool
     warnings: list[str]
     model_version: str
-
-
-class BatchRowPreview(BaseModel):
-    id: str
-    country_id: str
-    lender_id: int
-    loan_type: str
-    total_amount: float
-    duration: float
-    is_funded: bool
-    out_of_domain: bool
-    default_probability: Optional[float]
-    credit_score: Optional[int]
-    risk_band: Optional[str]
-    decision: str
-
-
-class BatchPredictionResponse(BaseModel):
-    total_rows: int
-    scored_rows: int
-    zero_funded_rows: int
-    out_of_domain_rows: int
-    decision_counts: dict[str, int]
-    mean_default_probability: Optional[float]
-    preview: list[BatchRowPreview]
-    model_version: str

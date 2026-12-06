@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { fetchHealth, fetchModelInfo, fetchSampleApplicants } from "./api";
 import SingleLoanTab from "./components/SingleLoanTab";
-import BatchUploadTab from "./components/BatchUploadTab";
 import ModelMetricsTab from "./components/ModelMetricsTab";
 
 const TABS = [
-  { id: "single", label: "Single Loan Underwriting" },
-  { id: "batch", label: "Batch CSV Scoring" },
+  { id: "single", label: "Loan Underwriting" },
   { id: "metrics", label: "Model Performance & Calibration" },
 ];
 
@@ -77,7 +75,6 @@ export default function App() {
         {activeTab === "single" && (
           <SingleLoanTab samples={samples} modelInfo={modelInfo} />
         )}
-        {activeTab === "batch" && <BatchUploadTab />}
         {activeTab === "metrics" && <ModelMetricsTab modelInfo={modelInfo} />}
       </main>
     </div>
