@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { simulatePolicy } from "../api";
 
 const GLOBAL_FEATURE_LABELS = {
   num__duration: "Loan duration (days)",
@@ -8,15 +9,21 @@ const GLOBAL_FEATURE_LABELS = {
   num__cust_amount_vs_prev_max: "Loan size vs past max",
   num__cust_amount_vs_prev_mean: "Loan size vs past average",
   num__cust_tenure_days: "Customer tenure (days)",
-  num__log_amount_funded: "Lender funded amount (log)",
-  num__log_total_amount: "Total loan amount (log)",
+  num__log_amount_funded: "Lender funded amount",
+  num__log_total_amount: "Total loan amount",
   num__log_amount_per_day: "Daily repayment burden",
   num__is_repeat: "Repeat borrower status",
   num__cust_prev_loans: "Prior loan count",
   num__cust_settled_loans: "Settled loans",
-  cat__loan_type_bucketed_Type_1: "Loan product: Type_1 (legacy burst)",
+  cat__loan_type_bucketed_Type_1: "Loan product: Type_1",
   cat__loan_type_bucketed_Type_4: "Loan product: Type_4",
-  cat__loan_type_bucketed_Type_7: "Loan product: Type_7 (weekly)",
+  cat__loan_type_bucketed_Type_7: "Loan product: Type_7",
+};
+
+const BADGE_CLASS = {
+  Approve: "badge approve",
+  "Manual Review": "badge review",
+  Decline: "badge decline",
 };
 
 function formatGlobalFeature(raw) {
@@ -30,20 +37,33 @@ function formatGlobalFeature(raw) {
 }
 
 export default function ModelMetricsTab({ modelInfo }) {
+  const [approveCutoff, setApproveCutoff] = useState(8.5);
+  const [reviewCutoff, setReviewCutoff] = useState(14.0);
+  const [sim, setSim] = useState(null);
+
+  useEffect(() => {
+    if (approveCutoff >= reviewCutoff) return;
+    const timer = setTimeout(() => {
+      simulatePolicy(approveCutoff / 100, reviewCutoff / 100)
+        .then(setSim)
+        .catch(() => {});
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [approveCutoff, reviewCutoff]);
+
   if (!modelInfo) {
     return (
       <div className="card">
-        <p className="muted">Loading model metadata from backend...</p>
+        <p className="muted">Loading portfolio validation metrics...</p>
       </div>
     );
   }
 
   const evalData = modelInfo.evaluation || {};
   const metrics = evalData.eval_metrics_sep25_nov14 || {};
-  const regimeCmp = evalData.regime_comparison_aug_nov || {};
   const bands = evalData.calibration_bands || [];
   const topShap = evalData.top_shap_features || [];
-  const prod = modelInfo.production_fit || {};
+  const gov = modelInfo.governance || {};
 
   const maxBandRate = Math.max(
     ...bands.map((b) => Math.max(b.mean_predicted, b.observed_default_rate)),
@@ -53,35 +73,147 @@ export default function ModelMetricsTab({ modelInfo }) {
 
   return (
     <div className="stack">
+      {/* Governance Summary Strip (business-facing, zero internal hyperparameters) */}
       <div className="kpi-grid">
         <div className="kpi-card">
           <span>Out-of-Time ROC-AUC</span>
-          <strong className="mono">{metrics.roc_auc?.toFixed(4) ?? "—"}</strong>
-          <small className="muted">Sep 25 – Nov 14, 2024 matured</small>
+          <strong className="mono">{metrics.roc_auc?.toFixed(3) ?? "—"}</strong>
+          <small className="muted">{gov.validation_cohort || "Holdout cohort"}</small>
         </div>
         <div className="kpi-card">
-          <span>Out-of-Time PR-AUC</span>
-          <strong className="mono">{metrics.pr_auc?.toFixed(4) ?? "—"}</strong>
+          <span>Precision-Recall AUC</span>
+          <strong className="mono">{metrics.pr_auc?.toFixed(3) ?? "—"}</strong>
           <small className="muted">
-            vs {((metrics.observed_default_rate ?? 0) * 100).toFixed(1)}% random
+            vs {((metrics.observed_default_rate ?? 0) * 100).toFixed(1)}% baseline rate
           </small>
         </div>
         <div className="kpi-card">
-          <span>Platt Brier Score</span>
+          <span>Calibration Brier Score</span>
           <strong className="mono good-text">{metrics.brier_platt?.toFixed(4) ?? "—"}</strong>
           <small className="muted">
-            Beats constant baseline ({metrics.brier_constant_cal_rate?.toFixed(4)})
+            Outperforms base-rate benchmark ({metrics.brier_constant_cal_rate?.toFixed(4)})
           </small>
         </div>
         <div className="kpi-card">
-          <span>Aug–Nov Regime Gain</span>
-          <strong className="mono">
-            {regimeCmp.unweighted_all_history?.roc_auc?.toFixed(3)} &rarr;{" "}
-            {regimeCmp["regime_weighted_0.05"]?.roc_auc?.toFixed(3)}
-          </strong>
-          <small className="muted">Downweighting 2022 burst to 0.05</small>
+          <span>Active Model Governance</span>
+          <strong className="mono">v{modelInfo.version}</strong>
+          <small className="muted">
+            Calibrated through {gov.last_calibrated_through || "2024-11-14"}
+          </small>
         </div>
       </div>
+
+      {/* Interactive Risk Policy & Cutoff Simulator */}
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <div className="counter-title-row">
+              <h3>Interactive Underwriting Policy Simulator</h3>
+              <span className="counter-chip">Live Holdout Stress-Test</span>
+            </div>
+            <p className="muted">
+              Adjust Auto-Approve and Decline risk thresholds to see the real approval-volume vs.
+              default-rate tradeoff across {sim?.total_loans?.toLocaleString() || "955"} matured
+              holdout loans.
+            </p>
+          </div>
+        </div>
+
+        <div className="slider-grid">
+          <div className="slider-box">
+            <div className="slider-head">
+              <span>Auto-Approve Below</span>
+              <strong className="mono good-text">{approveCutoff.toFixed(1)}% PD</strong>
+            </div>
+            <input
+              type="range"
+              min="4"
+              max="15"
+              step="0.5"
+              value={approveCutoff}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setApproveCutoff(v);
+                if (v >= reviewCutoff) setReviewCutoff(Math.min(25, v + 1));
+              }}
+            />
+          </div>
+
+          <div className="slider-box">
+            <div className="slider-head">
+              <span>Auto-Decline Above</span>
+              <strong className="mono" style={{ color: "#dc2626" }}>
+                {reviewCutoff.toFixed(1)}% PD
+              </strong>
+            </div>
+            <input
+              type="range"
+              min="7"
+              max="25"
+              step="0.5"
+              value={reviewCutoff}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setReviewCutoff(v);
+                if (v <= approveCutoff) setApproveCutoff(Math.max(4, v - 1));
+              }}
+            />
+          </div>
+        </div>
+
+        {sim && (
+          <>
+            <div className="sim-summary-strip">
+              <div className="sim-stat">
+                <span>Auto-Approval Rate</span>
+                <strong className="mono">{(sim.approval_rate * 100).toFixed(1)}%</strong>
+              </div>
+              <div className="sim-stat">
+                <span>Default Rate in Approved Book</span>
+                <strong className="mono good-text">
+                  {(sim.approved_default_rate * 100).toFixed(2)}%
+                </strong>
+                <small className="muted">
+                  vs {(sim.portfolio_default_rate * 100).toFixed(2)}% unfiltered
+                </small>
+              </div>
+              <div className="sim-stat">
+                <span>Defaults Flagged (Review + Decline)</span>
+                <strong className="mono">{(sim.defaults_caught_rate * 100).toFixed(1)}%</strong>
+              </div>
+            </div>
+
+            <div className="table-wrap" style={{ marginTop: 14 }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Decision Tier</th>
+                    <th className="num">Loans</th>
+                    <th className="num">Portfolio Share</th>
+                    <th className="num">Observed Defaults</th>
+                    <th className="num">Observed Default Rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sim.tiers.map((t) => (
+                    <tr key={t.tier}>
+                      <td>
+                        <span className={BADGE_CLASS[t.tier] || "badge"}>{t.tier}</span>
+                      </td>
+                      <td className="num mono">{t.loans.toLocaleString()}</td>
+                      <td className="num mono">{(t.share * 100).toFixed(1)}%</td>
+                      <td className="num mono">{t.defaults}</td>
+                      <td className="num mono">
+                        <strong>{(t.observed_default_rate * 100).toFixed(2)}%</strong>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </section>
 
       <div className="two-col">
         <section className="card">
@@ -89,8 +221,7 @@ export default function ModelMetricsTab({ modelInfo }) {
             <div>
               <h3>Calibration Quintiles (Holdout)</h3>
               <p className="muted">
-                Predicted PD vs Observed Default Rate across 5 equal-sized risk bands (Sep–Nov
-                2024).
+                Predicted PD vs Observed Default Rate across 5 equal-sized risk bands.
               </p>
             </div>
           </div>
@@ -147,9 +278,9 @@ export default function ModelMetricsTab({ modelInfo }) {
         <section className="card">
           <div className="card-head">
             <div>
-              <h3>Global Feature Importance (SHAP)</h3>
+              <h3>Global Risk Drivers (SHAP)</h3>
               <p className="muted">
-                Mean |SHAP| impact across the Sep–Nov 2024 out-of-time evaluation cohort.
+                Top portfolio-wide signals ranked by average impact on default risk.
               </p>
             </div>
           </div>
@@ -173,59 +304,6 @@ export default function ModelMetricsTab({ modelInfo }) {
           </div>
         </section>
       </div>
-
-      <section className="card">
-        <div className="card-head">
-          <div>
-            <h3>Production Model Specification</h3>
-            <p className="muted">
-              Loaded live from <code>models/model_metadata.json</code>.
-            </p>
-          </div>
-        </div>
-
-        <dl className="spec-list spec-grid">
-          <div>
-            <dt>Model Version</dt>
-            <dd className="mono">{modelInfo.version}</dd>
-          </div>
-          <div>
-            <dt>Base Training Cutoff</dt>
-            <dd className="mono">
-              {prod.base_cutoff} ({prod.base_train_rows?.toLocaleString()} funded matured loans)
-            </dd>
-          </div>
-          <div>
-            <dt>2022 Burst Weight</dt>
-            <dd className="mono">{prod.burst_weight} (vs 1.0 for 2023–2024)</dd>
-          </div>
-          <div>
-            <dt>Out-of-Time Calibration Window</dt>
-            <dd className="mono">
-              {prod.cal_rows?.toLocaleString()} matured loans ({prod.cal_defaults} defaults,{" "}
-              {((prod.cal_observed_rate ?? 0) * 100).toFixed(2)}%)
-            </dd>
-          </div>
-          <div>
-            <dt>Platt Parameters</dt>
-            <dd className="mono">
-              a = {prod.platt_slope_a}, b = {prod.platt_intercept_b}
-            </dd>
-          </div>
-          <div>
-            <dt>Decision Thresholds</dt>
-            <dd className="mono">
-              Approve &lt; {((modelInfo.thresholds?.approve_max_pd ?? 0.085) * 100).toFixed(1)}%
-              &nbsp;|&nbsp; Decline &ge;{" "}
-              {((modelInfo.thresholds?.review_max_pd ?? 0.14) * 100).toFixed(1)}%
-            </dd>
-          </div>
-          <div>
-            <dt>Active Kenya Lenders</dt>
-            <dd className="mono">{(modelInfo.active_lenders || []).join(", ")}</dd>
-          </div>
-        </dl>
-      </section>
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import React from "react";
 
-const DECISION_STYLE = {
-  Approve: { color: "#059669", bg: "#ecfdf5", border: "#a7f3d0", label: "Auto-Approve" },
-  "Manual Review": { color: "#d97706", bg: "#fffbeb", border: "#fde68a", label: "Manual Review" },
-  Decline: { color: "#dc2626", bg: "#fef2f2", border: "#fecaca", label: "Decline" },
+const DECISION_META = {
+  Approve: { cls: "approve", label: "Auto-Approve" },
+  "Manual Review": { cls: "review", label: "Manual Review" },
+  Decline: { cls: "decline", label: "Decline" },
 };
 
 export default function ScoreGauge({
@@ -14,11 +14,8 @@ export default function ScoreGauge({
   loading,
 }) {
   const score = result.credit_score;
-  const pct = Math.max(0, Math.min(1, (score - 300) / 550));
-  const radius = 84;
-  const arcLen = Math.PI * radius;
-  const dashOffset = arcLen * (1 - pct);
-  const style = DECISION_STYLE[result.decision] || DECISION_STYLE["Manual Review"];
+  const pct = Math.max(2, Math.min(98, ((score - 300) / 550) * 100));
+  const meta = DECISION_META[result.decision] || DECISION_META["Manual Review"];
 
   const approveMax = ((thresholds?.approve_max_pd ?? 0.085) * 100).toFixed(1);
   const reviewMax = ((thresholds?.review_max_pd ?? 0.14) * 100).toFixed(1);
@@ -28,50 +25,38 @@ export default function ScoreGauge({
     ? (result.default_probability - baseline.default_probability) * 100
     : null;
 
+  const repaymentPct = (
+    (result.repayment_probability ?? 1 - result.default_probability) * 100
+  ).toFixed(1);
+  const expectedLoss = result.expected_loss ?? 0;
+
   return (
-    <div className={`score-panel ${loading ? "is-updating" : ""}`}>
-      <div className="score-header">
+    <div className={`scorecard ${loading ? "is-updating" : ""}`}>
+      <div className="scorecard-top">
         <div>
-          <span className="eyebrow">Underwriting Decision</span>
-          <div
-            className="decision-pill"
-            style={{
-              color: style.color,
-              backgroundColor: style.bg,
-              borderColor: style.border,
-            }}
+          <div className="kicker">Underwriting Recommendation</div>
+          <div className="decision-line">
+            <span className={`decision-tag ${meta.cls}`}>{meta.label}</span>
+            <span className="risk-label">{result.risk_band} Risk</span>
+          </div>
+        </div>
+
+        {onToggleBaseline && (
+          <button
+            type="button"
+            className={`ghost-btn ${baseline ? "active" : ""}`}
+            onClick={onToggleBaseline}
           >
-            <span className="dot" style={{ backgroundColor: style.color }} />
-            {style.label}
-          </div>
-        </div>
-        <div className="score-header-right">
-          <div className="risk-chip">
-            <span>Risk Band</span>
-            <strong style={{ color: style.color }}>{result.risk_band}</strong>
-          </div>
-          {onToggleBaseline && (
-            <button
-              type="button"
-              className={`pin-btn ${baseline ? "pinned" : ""}`}
-              onClick={onToggleBaseline}
-              title="Pin current score to compare before/after adjustments"
-            >
-              {baseline ? "Clear Baseline" : "Pin Baseline"}
-            </button>
-          )}
-        </div>
+            {baseline ? "Clear baseline" : "Pin baseline"}
+          </button>
+        )}
       </div>
 
       {baseline && (
-        <div className="baseline-bar">
+        <div className="baseline-note">
           <span>
-            Compared to baseline (Score{" "}
-            <strong className="mono">{baseline.credit_score}</strong>, PD{" "}
-            <strong className="mono">
-              {(baseline.default_probability * 100).toFixed(2)}%
-            </strong>
-            ):
+            vs. pinned <strong className="mono">{baseline.credit_score}</strong> (
+            <span className="mono">{(baseline.default_probability * 100).toFixed(2)}%</span>)
           </span>
           <div className="baseline-deltas mono">
             <span
@@ -87,93 +72,51 @@ export default function ScoreGauge({
               }
             >
               {pdDelta > 0 ? "+" : ""}
-              {pdDelta.toFixed(2)} pp PD
+              {pdDelta.toFixed(2)} pp
             </span>
           </div>
         </div>
       )}
 
-      <div className="gauge-wrap">
-        <svg viewBox="0 0 220 132" className="gauge-svg" aria-label={`Credit score ${score}`}>
-          {/* Subtle zone guide along outer rim */}
-          <path
-            d="M 20 110 A 90 90 0 0 1 73 28"
-            fill="none"
-            stroke="#fecaca"
-            strokeWidth="4"
-            strokeLinecap="round"
-          />
-          <path
-            d="M 79 25 A 90 90 0 0 1 138 24"
-            fill="none"
-            stroke="#fde68a"
-            strokeWidth="4"
-            strokeLinecap="round"
-          />
-          <path
-            d="M 144 27 A 90 90 0 0 1 200 110"
-            fill="none"
-            stroke="#a7f3d0"
-            strokeWidth="4"
-            strokeLinecap="round"
-          />
-
-          {/* Main score arc */}
-          <path
-            d="M 26 110 A 84 84 0 0 1 194 110"
-            fill="none"
-            stroke="#e2e8f0"
-            strokeWidth="15"
-            strokeLinecap="round"
-          />
-          <path
-            d="M 26 110 A 84 84 0 0 1 194 110"
-            fill="none"
-            stroke={style.color}
-            strokeWidth="15"
-            strokeLinecap="round"
-            strokeDasharray={arcLen}
-            strokeDashoffset={dashOffset}
-            style={{ transition: "stroke-dashoffset 0.55s ease, stroke 0.3s ease" }}
-          />
-          <text x="110" y="84" textAnchor="middle" className="gauge-score">
-            {score}
-          </text>
-          <text x="110" y="106" textAnchor="middle" className="gauge-sub">
-            CREDIT SCORE (300–850)
-          </text>
-          <text x="26" y="126" textAnchor="middle" className="gauge-bound">
-            300
-          </text>
-          <text x="194" y="126" textAnchor="middle" className="gauge-bound">
-            850
-          </text>
-        </svg>
+      <div className="score-hero">
+        <div className="score-figure">
+          <span className="score-number">{score}</span>
+          <span className="score-denom mono">/ 850</span>
+        </div>
+        <div className="score-caption">
+          Credit Score
+          <span className="muted"> &middot; {repaymentPct}% repayment likelihood</span>
+        </div>
       </div>
 
-      <div className="pd-grid">
-        <div className="pd-box">
-          <span className="pd-label">Calibrated Default Prob. (PD)</span>
-          <strong className="pd-value mono" style={{ color: style.color }}>
+      {/* Crisp horizontal risk spectrum bar */}
+      <div className="spectrum-wrap" aria-label={`Credit score ${score} out of 850`}>
+        <div className="spectrum-track">
+          <div className="spectrum-zone decline" style={{ width: "42%" }} />
+          <div className="spectrum-zone review" style={{ width: "20%" }} />
+          <div className="spectrum-zone approve" style={{ width: "38%" }} />
+          <div className="spectrum-marker" style={{ left: `${pct}%` }} />
+        </div>
+        <div className="spectrum-scale mono">
+          <span>300 · Decline &ge;{reviewMax}%</span>
+          <span>Review</span>
+          <span>Approve &lt;{approveMax}% · 850</span>
+        </div>
+      </div>
+
+      <div className="score-metrics">
+        <div className="score-metric">
+          <span className="metric-label">Default Probability (PD)</span>
+          <strong className={`metric-num mono text-${meta.cls}`}>
             {(result.default_probability * 100).toFixed(2)}%
           </strong>
-          <span className="pd-hint">Platt-calibrated to modern portfolio</span>
         </div>
-        <div className="pd-box">
-          <span className="pd-label">Raw XGBoost Probability</span>
-          <strong className="pd-value mono">
-            {(result.raw_model_probability * 100).toFixed(2)}%
+        <div className="score-metric">
+          <span className="metric-label">Expected Loss Exposure</span>
+          <strong className="metric-num mono">
+            {Math.round(expectedLoss).toLocaleString()} KES
           </strong>
-          <span className="pd-hint">Pre-calibration model score</span>
         </div>
-      </div>
-
-      <div className="policy-bar">
-        <div className="policy-seg approve">Approve &lt; {approveMax}%</div>
-        <div className="policy-seg review">
-          Review {approveMax}–{reviewMax}%
-        </div>
-        <div className="policy-seg decline">Decline &ge; {reviewMax}%</div>
       </div>
     </div>
   );

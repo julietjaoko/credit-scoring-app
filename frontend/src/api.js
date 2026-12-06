@@ -45,3 +45,42 @@ export async function predictSingleLoan(payload) {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
+export async function searchCustomers(query = "", limit = 8) {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  const res = await fetch(`${API_BASE}/customers/search?${params}`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function listDecisions(limit = 50) {
+  const res = await fetch(`${API_BASE}/decisions?limit=${limit}`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function saveDecision(payload) {
+  const res = await fetch(`${API_BASE}/decisions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteDecision(id) {
+  const res = await fetch(`${API_BASE}/decisions/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function simulatePolicy(approveMax, reviewMax) {
+  const params = new URLSearchParams({
+    approve_max: String(approveMax),
+    review_max: String(reviewMax),
+  });
+  const res = await fetch(`${API_BASE}/policy-simulation?${params}`);
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}

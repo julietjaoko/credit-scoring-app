@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { predictSingleLoan } from "../api";
+import { predictSingleLoan, saveDecision, searchCustomers } from "../api";
 import ScoreGauge from "./ScoreGauge";
 import ShapChart from "./ShapChart";
 import CounterOfferCard from "./CounterOfferCard";
@@ -70,7 +70,7 @@ function toPayload(f) {
   };
 }
 
-export default function SingleLoanTab({ samples, modelInfo }) {
+export default function SingleLoanTab({ samples, modelInfo, onDecisionSaved }) {
   const [form, setForm] = useState(DEFAULT_FORM);
   const [fullyFunded, setFullyFunded] = useState(true);
   const [result, setResult] = useState(null);
@@ -78,6 +78,18 @@ export default function SingleLoanTab({ samples, modelInfo }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [activeSample, setActiveSample] = useState(null);
+
+  // Customer ID Lookup state
+  const [custQuery, setCustQuery] = useState("");
+  const [custMatches, setCustMatches] = useState([]);
+  const [lookupOpen, setLookupOpen] = useState(false);
+  const [selectedCustomerId, setSelectedCustomerId] = useState(null);
+
+  // Save Decision Audit state
+  const [finalDecision, setFinalDecision] = useState("Approve");
+  const [officerNote, setOfficerNote] = useState("");
+  const [savingDecision, setSavingDecision] = useState(false);
+  const [savedToast, setSavedToast] = useState("");
 
   const lenders = modelInfo?.active_lenders?.length
     ? modelInfo.active_lenders
@@ -88,7 +100,16 @@ export default function SingleLoanTab({ samples, modelInfo }) {
 
   const isRepeat = form.new_versus_repeat === "Repeat Loan";
 
-  // Live client-side inline validation
+  // Debounced Customer ID lookup
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      searchCustomers(custQuery, 6)
+        .then(setCustMatches)
+        .catch(() => setCustMatches([]));
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [custQuery]);
+
   const validationErrors = useMemo(() => {
     const errs = [];
     const total = Number(form.total_amount);
@@ -110,7 +131,6 @@ export default function SingleLoanTab({ samples, modelInfo }) {
     return errs;
   }, [form, isRepeat]);
 
-  // Live derived metrics preview (updates as the officer types)
   const derived = useMemo(() => {
     const total = Math.max(Number(form.total_amount) || 0, 0);
     const funded = Math.max(Number(form.amount_funded_by_lender) || 0, 0);
@@ -131,9 +151,11 @@ export default function SingleLoanTab({ samples, modelInfo }) {
   const runScore = async (formState) => {
     setLoading(true);
     setError("");
+    setSavedToast("");
     try {
       const data = await predictSingleLoan(toPayload(formState));
       setResult(data);
+      setFinalDecision(data.decision);
     } catch (err) {
       setError(err.message || "Failed to score application");
     } finally {
@@ -192,12 +214,48 @@ export default function SingleLoanTab({ samples, modelInfo }) {
       Number(merged.amount_funded_by_lender) === Number(merged.total_amount)
     );
     setActiveSample(sample.name);
+    setSelectedCustomerId(null);
     setBaseline(null);
+    setOfficerNote("");
     runScore(merged);
   };
 
+  const handleSelectCustomer = (cust) => {
+    const suggestedAmt = Math.max(1000, Math.round(cust.cust_prev_mean_amount / 500) * 500);
+    const next = {
+      ...form,
+      total_amount: suggestedAmt,
+      amount_funded_by_lender: suggestedAmt,
+      duration: 7,
+      loan_type: loanTypes.includes(cust.cust_prev_loan_type)
+        ? cust.cust_prev_loan_type
+        : "Type_7",
+      lender_id: lenders.includes(cust.lender_id) ? cust.lender_id : lenders[0],
+      new_versus_repeat: "Repeat Loan",
+      country_id: "Kenya",
+      cust_prev_loans: cust.cust_prev_loans,
+      cust_open_loans: cust.cust_open_loans,
+      cust_settled_loans: cust.cust_settled_loans,
+      cust_prev_defaults: cust.cust_prev_defaults,
+      cust_days_since_last_loan: cust.cust_days_since_last_loan,
+      cust_tenure_days: cust.cust_tenure_days,
+      cust_loans_last_30d: cust.cust_loans_last_30d,
+      cust_prev_max_amount: cust.cust_prev_max_amount,
+      cust_prev_mean_amount: Math.round(cust.cust_prev_mean_amount),
+      cust_prev_loan_type: cust.cust_prev_loan_type,
+    };
+    setForm(next);
+    setFullyFunded(true);
+    setSelectedCustomerId(cust.customer_id);
+    setCustQuery(String(cust.customer_id));
+    setLookupOpen(false);
+    setActiveSample(null);
+    setBaseline(null);
+    setOfficerNote("");
+    runScore(next);
+  };
+
   const handleApplyOffer = (offer) => {
-    // Automatically pin current result as baseline so the officer sees the exact before/after delta
     if (result && !baseline) {
       setBaseline(result);
     }
@@ -215,6 +273,43 @@ export default function SingleLoanTab({ samples, modelInfo }) {
     runScore(next);
   };
 
+  const handleSaveDecision = async () => {
+    if (!result) return;
+    setSavingDecision(true);
+    setSavedToast("");
+    try {
+      const label = selectedCustomerId
+        ? `Customer #${selectedCustomerId}`
+        : activeSample || `${form.new_versus_repeat} (${Number(form.total_amount).toLocaleString()} KES)`;
+
+      await saveDecision({
+        customer_id: selectedCustomerId,
+        applicant_label: label,
+        total_amount: Number(form.total_amount),
+        amount_funded_by_lender: Number(form.amount_funded_by_lender),
+        duration: Number(form.duration),
+        loan_type: form.loan_type,
+        lender_id: Number(form.lender_id),
+        new_versus_repeat: form.new_versus_repeat,
+        default_probability: result.default_probability,
+        expected_loss: result.expected_loss,
+        credit_score: result.credit_score,
+        risk_band: result.risk_band,
+        model_decision: result.decision,
+        final_decision: finalDecision,
+        officer_note: officerNote.trim(),
+        top_reasons: result.top_reasons,
+      });
+      setSavedToast("Saved to Decision Log.");
+      setOfficerNote("");
+      if (onDecisionSaved) onDecisionSaved();
+    } catch (err) {
+      setError(err.message || "Failed to save decision");
+    } finally {
+      setSavingDecision(false);
+    }
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (validationErrors.length > 0) return;
@@ -228,8 +323,70 @@ export default function SingleLoanTab({ samples, modelInfo }) {
           <div>
             <h2>Loan Application</h2>
             <p className="muted">
-              Enter origination details or pick a preset profile to evaluate default risk.
+              Look up an existing borrower by ID, load a preset, or enter origination terms manually.
             </p>
+          </div>
+        </div>
+
+        {/* Existing Customer ID Auto-Fill Lookup */}
+        <div className="lookup-box">
+          <div className="lookup-head">
+            <span className="strip-label">Existing Customer Lookup</span>
+            {selectedCustomerId && (
+              <span className="loaded-cust-pill mono">
+                Loaded #{selectedCustomerId}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCustomerId(null);
+                    setCustQuery("");
+                  }}
+                >
+                  &times;
+                </button>
+              </span>
+            )}
+          </div>
+          <div className="lookup-input-wrap">
+            <input
+              type="text"
+              placeholder="Search Customer ID (e.g. 308977) to auto-fill history..."
+              value={custQuery}
+              onFocus={() => setLookupOpen(true)}
+              onBlur={() => setTimeout(() => setLookupOpen(false), 180)}
+              onChange={(e) => {
+                setCustQuery(e.target.value);
+                setLookupOpen(true);
+              }}
+            />
+            {lookupOpen && custMatches.length > 0 && (
+              <div className="lookup-dropdown">
+                {custMatches.map((c) => (
+                  <button
+                    key={c.customer_id}
+                    type="button"
+                    className="lookup-option"
+                    onMouseDown={() => handleSelectCustomer(c)}
+                  >
+                    <div>
+                      <strong className="mono">#{c.customer_id}</strong>
+                      <span className="muted small">
+                        {" "}
+                        &bull; {c.cust_settled_loans} settled &bull; max{" "}
+                        {Math.round(c.cust_prev_max_amount).toLocaleString()} KES
+                      </span>
+                    </div>
+                    <span
+                      className={`badge ${c.cust_prev_defaults > 0 ? "decline" : "approve"}`}
+                    >
+                      {c.cust_prev_defaults > 0
+                        ? `${c.cust_prev_defaults} default${c.cust_prev_defaults > 1 ? "s" : ""}`
+                        : "Clean"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -250,11 +407,12 @@ export default function SingleLoanTab({ samples, modelInfo }) {
           </div>
         )}
 
-        {/* Live derived ratios strip */}
         <div className="derived-strip">
           <div className="derived-item">
             <span>Daily Burden</span>
-            <strong className="mono">{Math.round(derived.dailyBurden).toLocaleString()} KES/d</strong>
+            <strong className="mono">
+              {Math.round(derived.dailyBurden).toLocaleString()} KES/d
+            </strong>
           </div>
           <div className="derived-item">
             <span>Lender Share</span>
@@ -398,8 +556,8 @@ export default function SingleLoanTab({ samples, modelInfo }) {
           <div className="section-label">2. Point-in-Time Customer History</div>
           {!isRepeat ? (
             <div className="cold-start-note">
-              First-time borrower selected — historical repayment fields are hidden and handled
-              natively by XGBoost as a cold-start application.
+              First-time borrower selected — historical repayment fields are hidden and evaluated as
+              a new-to-credit application.
             </div>
           ) : (
             <div className="field-grid">
@@ -567,18 +725,65 @@ export default function SingleLoanTab({ samples, modelInfo }) {
             <div className="card">
               <div className="card-head">
                 <div>
-                  <h3>Top Risk Drivers (SHAP)</h3>
+                  <h3>Key Underwriting Factors</h3>
                   <p className="muted">
-                    Exact per-applicant feature contributions (one-hot categories aggregated).
+                    Plain-English rationale and per-applicant risk drivers.
                   </p>
                 </div>
               </div>
+
+              {result.plain_english_summary?.length > 0 && (
+                <ul className="plain-summary">
+                  {result.plain_english_summary.map((line, idx) => (
+                    <li key={idx}>{line}</li>
+                  ))}
+                </ul>
+              )}
+
               <ShapChart reasons={result.top_reasons} />
+            </div>
+
+            {/* Record Underwriting Decision to Audit Log */}
+            <div className="card save-card">
+              <div className="card-head">
+                <div>
+                  <h3>Record Underwriting Decision</h3>
+                  <p className="muted">
+                    Log final disposition and optional underwriter notes to the audit trail.
+                  </p>
+                </div>
+              </div>
+              <div className="save-row">
+                <select
+                  value={finalDecision}
+                  onChange={(e) => setFinalDecision(e.target.value)}
+                  aria-label="Final underwriting decision"
+                >
+                  <option value="Approve">Final: Approve</option>
+                  <option value="Manual Review">Final: Manual Review</option>
+                  <option value="Decline">Final: Decline</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder="Optional officer note (e.g. Verified M-Pesa statement)"
+                  value={officerNote}
+                  onChange={(e) => setOfficerNote(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="save-btn"
+                  disabled={savingDecision}
+                  onClick={handleSaveDecision}
+                >
+                  {savingDecision ? "Saving..." : "Save Decision"}
+                </button>
+              </div>
+              {savedToast && <div className="saved-toast">{savedToast}</div>}
             </div>
           </>
         ) : (
           <div className="card empty-state">
-            <p className="muted">Submit the application form to generate a calibrated credit score.</p>
+            <p className="muted">Submit the application form to generate a credit score.</p>
           </div>
         )}
       </section>

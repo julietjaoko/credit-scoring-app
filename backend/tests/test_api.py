@@ -111,3 +111,53 @@ def test_out_of_domain_warning_for_unseen_country_or_lender(client: TestClient):
     data = res.json()
     assert data["out_of_domain"] is True
     assert len(data["warnings"]) == 3
+    assert data["expected_loss"] > 0
+    assert len(data["plain_english_summary"]) >= 1
+
+
+def test_customer_lookup_decisions_and_policy_simulator(client: TestClient):
+    # 1. Customer lookup returns real seeded borrowers
+    custs = client.get("/customers/search?limit=5").json()
+    assert len(custs) >= 1
+    cid = custs[0]["customer_id"]
+    detail = client.get(f"/customers/{cid}")
+    assert detail.status_code == 200
+    assert detail.json()["customer_id"] == cid
+
+    # 2. Policy simulator recalculates holdout tiers cleanly
+    sim = client.get("/policy-simulation?approve_max=0.06&review_max=0.14")
+    assert sim.status_code == 200
+    sdata = sim.json()
+    assert sdata["total_loans"] == 955
+    assert sum(t["loans"] for t in sdata["tiers"]) == 955
+    assert client.get("/policy-simulation?approve_max=0.15&review_max=0.10").status_code == 422
+
+    # 3. Decision audit log create -> list -> delete
+    samples = client.get("/sample-applicants").json()
+    pred = client.post("/predict", json=samples[0]["payload"]).json()
+    created = client.post(
+        "/decisions",
+        json={
+            "customer_id": cid,
+            "applicant_label": f"Customer #{cid}",
+            "total_amount": 5000,
+            "amount_funded_by_lender": 5000,
+            "duration": 7,
+            "loan_type": "Type_7",
+            "lender_id": 267278,
+            "new_versus_repeat": "Repeat Loan",
+            "default_probability": pred["default_probability"],
+            "expected_loss": pred["expected_loss"],
+            "credit_score": pred["credit_score"],
+            "risk_band": pred["risk_band"],
+            "model_decision": pred["decision"],
+            "final_decision": pred["decision"],
+            "officer_note": "Verified income",
+            "top_reasons": pred["top_reasons"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    did = created.json()["id"]
+    listed = client.get("/decisions").json()
+    assert any(d["id"] == did for d in listed)
+    assert client.delete(f"/decisions/{did}").status_code == 200

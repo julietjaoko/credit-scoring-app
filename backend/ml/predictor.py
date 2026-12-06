@@ -96,6 +96,92 @@ def _probability_to_credit_score(pd_prob: float) -> int:
     return int(np.clip(round(score), 300, 850))
 
 
+def _build_plain_english_summary(
+    payload: dict[str, Any],
+    reasons: list[dict[str, Any]],
+    decision: str,
+) -> list[str]:
+    """Translate top SHAP factors into concise, underwriter- & customer-friendly sentences."""
+    lines: list[str] = []
+    total_amt = float(payload["total_amount"])
+    prev_max = payload.get("cust_prev_max_amount")
+    settled = int(payload.get("cust_settled_loans", 0) or 0)
+    defaults = int(payload.get("cust_prev_defaults", 0) or 0)
+    dur = int(round(float(payload["duration"])))
+    is_new = "repeat" not in str(payload.get("new_versus_repeat", "")).lower()
+
+    # Prioritize risk-increasing drivers on Review/Decline, and strongest protective drivers on Approve
+    ordered = sorted(
+        reasons,
+        key=lambda r: (
+            (0 if r["direction"] == "increases_risk" else 1)
+            if decision != "Approve"
+            else (0 if r["direction"] == "decreases_risk" else 1),
+            -abs(r["impact_log_odds"]),
+        ),
+    )
+
+    for r in ordered[:3]:
+        feat = r["feature"]
+        up = r["direction"] == "increases_risk"
+        if feat == "is_repeat":
+            lines.append(
+                "First-time borrower with no established repayment track record on file."
+                if is_new
+                else "Verified repeat borrower status lowers baseline default risk."
+            )
+        elif feat in ("cust_prev_defaults", "cust_prev_default_rate"):
+            if defaults > 0 and settled > 0:
+                lines.append(
+                    f"Prior repayment history includes {defaults} default(s) across {settled} settled loans ({defaults / settled:.0%})."
+                )
+            else:
+                lines.append("Clean historical repayment record with zero prior defaults.")
+        elif feat in ("cust_amount_vs_prev_max", "cust_amount_vs_prev_mean") and prev_max:
+            ratio = total_amt / float(prev_max)
+            lines.append(
+                f"Requested principal is {ratio:.1f}× the borrower's highest previous loan."
+                if up
+                else f"Requested principal stays within the borrower's proven borrowing limit ({ratio:.1f}× past max)."
+            )
+        elif feat == "duration":
+            lines.append(
+                f"Loan term of {dur} days carries elevated repayment uncertainty."
+                if up
+                else f"Short {dur}-day repayment term supports lower default risk."
+            )
+        elif feat == "cust_days_since_last_loan":
+            days = payload.get("cust_days_since_last_loan")
+            if days is not None:
+                lines.append(
+                    f"Gap of {int(round(float(days)))} days since the last loan increases risk."
+                    if up
+                    else f"Recent borrowing activity ({int(round(float(days)))} days ago) signals active engagement."
+                )
+            else:
+                lines.append("No recent borrowing cadence recorded on file.")
+        elif feat == "loan_type_bucketed":
+            lt = payload.get("loan_type", "selected product")
+            lines.append(
+                f"Selected product ({lt}) carries higher historical portfolio risk."
+                if up
+                else f"Selected product ({lt}) has lower historical portfolio default risk."
+            )
+        elif feat in ("cust_settled_loans", "cust_prev_loans"):
+            lines.append(
+                f"Limited completed loan history ({settled} settled) raises underwriting uncertainty."
+                if up
+                else f"Established track record ({settled} settled loans) strengthens creditworthiness."
+            )
+        else:
+            lines.append(
+                f"{r['label']} contributes upward default risk."
+                if up
+                else f"{r['label']} helps reduce overall default risk."
+            )
+    return lines
+
+
 class CreditScorer:
     """Loads the exported model bundle and scores individual loan applications with SHAP reasons."""
 
@@ -165,13 +251,21 @@ class CreditScorer:
             else []
         )
 
+        funded_amt = float(payload.get("amount_funded_by_lender", payload["total_amount"]))
+        expected_loss = round(funded_amt * cal_pd, 2)
+        repayment_prob = round(1.0 - cal_pd, 4)
+        plain_summary = _build_plain_english_summary(payload, reasons, decision)
+
         return {
             "default_probability": round(cal_pd, 4),
+            "repayment_probability": repayment_prob,
+            "expected_loss": expected_loss,
             "raw_model_probability": round(raw_pd, 4),
             "credit_score": _probability_to_credit_score(cal_pd),
             "risk_band": risk_band,
             "decision": decision,
             "top_reasons": reasons,
+            "plain_english_summary": plain_summary,
             "counter_offers": counter_offers,
             "out_of_domain": out_of_domain,
             "warnings": warnings,
