@@ -1,0 +1,209 @@
+{
+  "version": "1.0.0",
+  "model_path": "models/credit_model.joblib",
+  "feature_cols": [
+    "lender_id",
+    "duration_bucket",
+    "loan_type_bucketed",
+    "duration",
+    "lender_share_clipped",
+    "log_total_amount",
+    "log_amount_funded",
+    "log_amount_per_day",
+    "is_repeat",
+    "cust_prev_loans",
+    "cust_open_loans",
+    "cust_settled_loans",
+    "cust_prev_defaults",
+    "cust_prev_default_rate",
+    "cust_days_since_last_loan",
+    "cust_tenure_days",
+    "cust_loans_last_30d",
+    "cust_amount_vs_prev_max",
+    "cust_amount_vs_prev_mean",
+    "cust_prev_type_changed"
+  ],
+  "keep_loan_types": [
+    "Type_1",
+    "Type_5",
+    "Type_4",
+    "Type_7",
+    "Type_10",
+    "Type_6",
+    "Type_9",
+    "Type_14",
+    "Type_2",
+    "Type_11",
+    "Type_18"
+  ],
+  "active_lenders": [
+    251804,
+    267277,
+    267278
+  ],
+  "thresholds": {
+    "approve_max_pd": 0.085,
+    "review_max_pd": 0.14
+  },
+  "production_fit": {
+    "base_cutoff": "2024-09-01",
+    "base_train_rows": 58366,
+    "base_train_defaults": 1089,
+    "burst_weight": 0.05,
+    "cal_rows": 1428,
+    "cal_defaults": 151,
+    "cal_observed_rate": 0.1057,
+    "cal_mean_pred_after_platt": 0.1057,
+    "platt_slope_a": 0.4732,
+    "platt_intercept_b": -0.6166
+  },
+  "evaluation": {
+    "split_sizes": {
+      "train_rows": 57803,
+      "train_defaults": 1045,
+      "cal_rows": 947,
+      "cal_defaults": 83,
+      "cal_default_rate": 0.0876,
+      "eval_rows": 955,
+      "eval_defaults": 117,
+      "eval_default_rate": 0.1225
+    },
+    "regime_comparison_aug_nov": {
+      "unweighted_all_history": {
+        "roc_auc": 0.635,
+        "pr_auc": 0.1622,
+        "brier_raw": 0.0951,
+        "mean_pred_raw": 0.0568
+      },
+      "regime_weighted_0.05": {
+        "roc_auc": 0.6609,
+        "pr_auc": 0.1783,
+        "brier_raw": 0.096,
+        "mean_pred_raw": 0.0417
+      }
+    },
+    "eval_metrics_sep25_nov14": {
+      "roc_auc": 0.6476,
+      "pr_auc": 0.1934,
+      "brier_raw": 0.1129,
+      "brier_platt": 0.1077,
+      "brier_intercept_shift": 0.1083,
+      "brier_constant_cal_rate": 0.1087,
+      "platt_slope_a": 0.8362,
+      "platt_intercept_b": 0.2917,
+      "mean_pred_raw": 0.0392,
+      "mean_pred_platt": 0.0801,
+      "observed_default_rate": 0.1225
+    },
+    "calibration_bands": [
+      {
+        "risk_band": 1,
+        "loans": 191,
+        "mean_predicted": 0.0408,
+        "observed_default_rate": 0.0471,
+        "min_pd": 0.0289,
+        "max_pd": 0.0491
+      },
+      {
+        "risk_band": 2,
+        "loans": 191,
+        "mean_predicted": 0.0533,
+        "observed_default_rate": 0.0681,
+        "min_pd": 0.0491,
+        "max_pd": 0.057
+      },
+      {
+        "risk_band": 3,
+        "loans": 191,
+        "mean_predicted": 0.0612,
+        "observed_default_rate": 0.1518,
+        "min_pd": 0.057,
+        "max_pd": 0.066
+      },
+      {
+        "risk_band": 4,
+        "loans": 191,
+        "mean_predicted": 0.0756,
+        "observed_default_rate": 0.1309,
+        "min_pd": 0.0661,
+        "max_pd": 0.0901
+      },
+      {
+        "risk_band": 5,
+        "loans": 191,
+        "mean_predicted": 0.1695,
+        "observed_default_rate": 0.2147,
+        "min_pd": 0.0902,
+        "max_pd": 0.3546
+      }
+    ],
+    "decision_tiers": [
+      {
+        "tier": "Approve",
+        "loans": 456,
+        "share": 0.4775,
+        "defaults": 33,
+        "observed_default_rate": 0.0724,
+        "mean_predicted_pd": 0.0489
+      },
+      {
+        "tier": "Manual Review",
+        "loans": 367,
+        "share": 0.3843,
+        "defaults": 61,
+        "observed_default_rate": 0.1662,
+        "mean_predicted_pd": 0.0763
+      },
+      {
+        "tier": "Decline",
+        "loans": 132,
+        "share": 0.1382,
+        "defaults": 23,
+        "observed_default_rate": 0.1742,
+        "mean_predicted_pd": 0.1984
+      }
+    ],
+    "top_shap_features": [
+      {
+        "feature": "num__duration",
+        "mean_abs_shap": 0.4031
+      },
+      {
+        "feature": "cat__loan_type_bucketed_Type_1",
+        "mean_abs_shap": 0.3133
+      },
+      {
+        "feature": "num__cust_days_since_last_loan",
+        "mean_abs_shap": 0.1611
+      },
+      {
+        "feature": "num__cust_prev_default_rate",
+        "mean_abs_shap": 0.1569
+      },
+      {
+        "feature": "num__lender_share_clipped",
+        "mean_abs_shap": 0.1508
+      },
+      {
+        "feature": "num__cust_amount_vs_prev_max",
+        "mean_abs_shap": 0.1299
+      },
+      {
+        "feature": "num__cust_tenure_days",
+        "mean_abs_shap": 0.1076
+      },
+      {
+        "feature": "cat__loan_type_bucketed_Type_4",
+        "mean_abs_shap": 0.1016
+      },
+      {
+        "feature": "num__log_amount_funded",
+        "mean_abs_shap": 0.0967
+      },
+      {
+        "feature": "num__log_total_amount",
+        "mean_abs_shap": 0.0844
+      }
+    ]
+  }
+}
