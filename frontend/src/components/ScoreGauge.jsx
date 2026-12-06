@@ -6,6 +6,12 @@ const DECISION_META = {
   Decline: { cls: "decline", label: "Decline" },
 };
 
+function scoreFromPd(pd) {
+  const p = Math.max(1e-4, Math.min(1 - 1e-4, pd));
+  const score = 460 + (50 / Math.log(2)) * Math.log((1 - p) / p);
+  return Math.max(300, Math.min(850, score));
+}
+
 export default function ScoreGauge({
   result,
   thresholds,
@@ -17,8 +23,17 @@ export default function ScoreGauge({
   const pct = Math.max(2, Math.min(98, ((score - 300) / 550) * 100));
   const meta = DECISION_META[result.decision] || DECISION_META["Manual Review"];
 
-  const approveMax = ((thresholds?.approve_max_pd ?? 0.085) * 100).toFixed(1);
-  const reviewMax = ((thresholds?.review_max_pd ?? 0.14) * 100).toFixed(1);
+  const approvePd = thresholds?.approve_max_pd ?? 0.085;
+  const reviewPd = thresholds?.review_max_pd ?? 0.14;
+  const approveMax = (approvePd * 100).toFixed(1);
+  const reviewMax = (reviewPd * 100).toFixed(1);
+
+  // Compute exact spectrum zone widths from the policy thresholds so the score marker always matches its decision zone
+  const declineEndPct = ((scoreFromPd(reviewPd) - 300) / 550) * 100;
+  const reviewEndPct = ((scoreFromPd(approvePd) - 300) / 550) * 100;
+  const declineWidth = Math.max(10, Math.min(80, declineEndPct));
+  const reviewWidth = Math.max(5, Math.min(85 - declineWidth, reviewEndPct - declineWidth));
+  const approveWidth = Math.max(10, 100 - declineWidth - reviewWidth);
 
   const scoreDelta = baseline ? score - baseline.credit_score : null;
   const pdDelta = baseline
@@ -92,9 +107,9 @@ export default function ScoreGauge({
       {/* Crisp horizontal risk spectrum bar */}
       <div className="spectrum-wrap" aria-label={`Credit score ${score} out of 850`}>
         <div className="spectrum-track">
-          <div className="spectrum-zone decline" style={{ width: "42%" }} />
-          <div className="spectrum-zone review" style={{ width: "20%" }} />
-          <div className="spectrum-zone approve" style={{ width: "38%" }} />
+          <div className="spectrum-zone decline" style={{ width: `${declineWidth}%` }} />
+          <div className="spectrum-zone review" style={{ width: `${reviewWidth}%` }} />
+          <div className="spectrum-zone approve" style={{ width: `${approveWidth}%` }} />
           <div className="spectrum-marker" style={{ left: `${pct}%` }} />
         </div>
         <div className="spectrum-scale mono">
